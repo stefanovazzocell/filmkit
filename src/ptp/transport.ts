@@ -147,7 +147,7 @@ export class USBTransport {
   /**
    * Send a PTP container, chunking large transfers at 512KB.
    *
-   * Large RAF files (25-55MB) must be chunked — WebUSB may reject
+   * Large RAF files (25-85MB) must be chunked — WebUSB may reject
    * very large buffers on some platforms.
    */
   async send(container: PTPContainerData): Promise<void> {
