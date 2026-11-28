@@ -368,16 +368,29 @@ function showDialog(title: string, message: string | Node, buttons: DialogButton
     }
     dialogActions.replaceChildren()
 
+    let settled = false
+    const finish = (index: number) => {
+      if (settled) return
+      settled = true
+      document.removeEventListener('keydown', onKey)
+      dialogOverlay.classList.remove('visible')
+      resolve(index)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && dialogOverlay.classList.contains('visible')) {
+        e.preventDefault()
+        finish(0)
+      }
+    }
+
     buttons.forEach((btn, i) => {
       const btnEl = document.createElement('button')
       btnEl.textContent = btn.label
       if (btn.primary) btnEl.classList.add('primary')
-      btnEl.addEventListener('click', () => {
-        dialogOverlay.classList.remove('visible')
-        resolve(i)
-      })
+      btnEl.addEventListener('click', () => finish(i))
       dialogActions.appendChild(btnEl)
     })
+    document.addEventListener('keydown', onKey)
     dialogOverlay.classList.add('visible')
   }))
   dialogQueue = next.catch(() => {})
@@ -430,7 +443,6 @@ function updateUI() {
   canvasEmptyText.textContent = connected ? 'Load a RAF file to preview' : 'Connect to camera to begin'
 }
 
-let fullRenderBlobUrl: string | null = null
 let lastResultBlob: Blob | null = null
 let originalPreviewMode: string | null = null
 let originalRefreshPromise: Promise<void> | null = null
@@ -485,7 +497,6 @@ function displayResultUrl(url: string, _byteLength: number, blob?: Blob) {
   if (resultBlobUrl && resultBlobUrl !== url && !previewCache.hasUrl(resultBlobUrl)) {
     URL.revokeObjectURL(resultBlobUrl)
   }
-  revokeFullRenderBlob()
   resultBlobUrl = url
   if (blob) lastResultBlob = blob
 
@@ -519,20 +530,6 @@ function downloadBlob(blob: Blob, filename: string, revokeMs = 1000) {
   setTimeout(() => URL.revokeObjectURL(url), revokeMs)
 }
 
-function revokeFullRenderBlob() {
-  if (fullRenderBlobUrl) {
-    URL.revokeObjectURL(fullRenderBlobUrl)
-    fullRenderBlobUrl = null
-  }
-}
-
-function triggerBlobDownload(url: string, filename: string) {
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  a.click()
-}
-
 /** Returns true when keyboard event originated inside an editable text control. */
 function isEditableTarget(target: EventTarget | null, allowRange = false): boolean {
   if (!(target instanceof HTMLElement)) return false
@@ -563,7 +560,9 @@ function wireModalDismiss(overlay: HTMLElement, closeBtn: HTMLElement, onClose: 
     if (e.target === overlay) onClose()
   })
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && overlay.classList.contains('visible')) onClose()
+    if (e.key === 'Escape' && overlay.classList.contains('visible') && !dialogOverlay.classList.contains('visible')) {
+      onClose()
+    }
   })
 }
 
@@ -675,7 +674,7 @@ btnPinA.addEventListener('click', () => {
   }
   if (!lastResultBlob) return
   pinnedABlobUrl = URL.createObjectURL(lastResultBlob)
-  pinnedALabel = presetBarName.value.trim() || 'Recipe A'
+  pinnedALabel = getDefaultRecipeCardName() || 'Recipe A'
   btnPinA.classList.add('active')
   btnPinA.textContent = 'Pinned A'
   compareOriginal.textContent = 'Pinned A'
@@ -787,8 +786,16 @@ let splitTapTimer: ReturnType<typeof setTimeout> | null = null
 let splitTapStartX = 0
 let splitTapStartY = 0
 let splitTapPending = false
+let touchHoldTimer: ReturnType<typeof setTimeout> | null = null
+let touchHoldStartX = 0
+let touchHoldStartY = 0
+
+function cancelTouchHold() {
+  if (touchHoldTimer) { clearTimeout(touchHoldTimer); touchHoldTimer = null }
+}
 
 previewStage.addEventListener('dblclick', () => {
+  cancelTouchHold()
   if (splitTapTimer) { clearTimeout(splitTapTimer); splitTapTimer = null }
   splitTapPending = false
   if (resultBlobUrl) toggleFit100()
@@ -813,6 +820,14 @@ resultImg.addEventListener('pointerdown', (e) => {
     splitTapPending = true
     splitTapStartX = e.clientX
     splitTapStartY = e.clientY
+  } else if (e.pointerType === 'touch') {
+    cancelTouchHold()
+    touchHoldStartX = e.clientX
+    touchHoldStartY = e.clientY
+    touchHoldTimer = setTimeout(() => {
+      touchHoldTimer = null
+      setHoldCompare(true)
+    }, 160)
   } else {
     setHoldCompare(true)
   }
@@ -843,6 +858,9 @@ previewStage.addEventListener('touchend', (e) => {
   stepFolderBy(dx < 0 ? 1 : -1)
 }, { passive: true })
 resultImg.addEventListener('pointermove', (e) => {
+  if (touchHoldTimer && (Math.abs(e.clientX - touchHoldStartX) > 10 || Math.abs(e.clientY - touchHoldStartY) > 10)) {
+    cancelTouchHold()
+  }
   if (!isPanning) return
   panX = panOriginX + (e.clientX - panStartX)
   panY = panOriginY + (e.clientY - panStartY)
@@ -850,6 +868,7 @@ resultImg.addEventListener('pointermove', (e) => {
 })
 for (const ev of ['pointerup', 'pointercancel', 'pointerleave'] as const) {
   resultImg.addEventListener(ev, (e) => {
+    cancelTouchHold()
     if (isPanning && ev !== 'pointerleave') {
       isPanning = false
       previewStage.classList.remove('panning')
@@ -1320,7 +1339,6 @@ async function doLoadRaf(cancellable = false) {
     // Cache the original rendering (base profile, no edits) for before/after
     resetZoom()
     rafCachePrefix = `${fileName}:${data.byteLength}`
-    revokeFullRenderBlob()
     if (originalBlobUrl) URL.revokeObjectURL(originalBlobUrl)
     originalBlobUrl = URL.createObjectURL(new Blob([jpeg as Uint8Array<ArrayBuffer>], { type: 'image/jpeg' }))
     originalPreviewMode = previewMode
@@ -1773,8 +1791,8 @@ function closeSettingsModal() {
 btnSettings.addEventListener('click', openSettingsModal)
 outputSummaryPill.addEventListener('click', openSettingsModal)
 function getDefaultRecipeCardName(): string {
-  if (!activeId && tryingRecipeName) return tryingRecipeName
-  const activePreset = activeId ? store.presets.get(activeId) : null
+  if (!activeId) return tryingRecipeName ?? ''
+  const activePreset = store.presets.get(activeId)
   // Do not default Recipe Name to the auto-created RAF filename
   if (activePreset && activePreset.origin === 'raf') return ''
   const raw = presetBarName.value.trim()
@@ -1901,20 +1919,26 @@ cardDownloadBtn.addEventListener('click', async () => {
       sourceImg = await loadImageFromBlob(fullBlob)
     }
 
-    const outCanvas = document.createElement('canvas')
-    renderRecipeCard(outCanvas, sourceImg, getRecipeCardOptions(), Number.POSITIVE_INFINITY)
     // Match Fuji's high in-camera JPEG retention (0.985 for Fine, 0.94 for Normal)
     const canvasQuality = effectiveQuality === ImageQuality.Normal ? 0.94 : 0.985
-    await new Promise<void>((resolve) => {
-      outCanvas.toBlob((blob) => {
-        if (blob) {
-          const base = (rafFileName || 'photo').replace(/\.raf$/i, '')
-          downloadBlob(blob, `${base}-card.jpg`)
-          showToast('Card downloaded')
-        }
-        resolve()
-      }, 'image/jpeg', canvasQuality)
+    const opts = getRecipeCardOptions()
+    const renderCardBlob = (maxW: number) => new Promise<Blob | null>((resolve) => {
+      const outCanvas = document.createElement('canvas')
+      renderRecipeCard(outCanvas, sourceImg, opts, maxW)
+      outCanvas.toBlob((blob) => resolve(blob), 'image/jpeg', canvasQuality)
     })
+    let blob = await renderCardBlob(Number.POSITIVE_INFINITY)
+    if (!blob) {
+      // Fallback for mobile / low-RAM canvas size limits
+      blob = await renderCardBlob(3840)
+    }
+    if (blob) {
+      const base = (rafFileName || 'photo').replace(/\.raf$/i, '')
+      downloadBlob(blob, `${base}-card.jpg`)
+      showToast('Card downloaded')
+    } else {
+      showToast('Card render failed')
+    }
   } catch (err) {
     log(`Card render error: ${err}`)
     showToast('Card render failed')
@@ -1949,7 +1973,7 @@ document.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
     if (anyModalOpen()) return
     e.preventDefault()
-    if (camera?.rafLoaded) {
+    if (camera?.rafLoaded && !btnFullRender.disabled) {
       doFullRender()
     }
   }
@@ -1987,6 +2011,13 @@ async function promptTextDialog(title: string, label: string, initialValue = '')
   input.type = 'text'
   input.className = 'paste-name-input'
   input.value = initialValue
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      const primary = dialogActions.querySelector<HTMLButtonElement>('button.primary')
+      primary?.click()
+    }
+  })
   ctrl.appendChild(input)
   wrap.appendChild(ctrl)
   setTimeout(() => { input.focus(); input.select() }, 30)
@@ -3504,17 +3535,12 @@ async function doFullRender() {
     const filename = `${baseName}_rendered${info.ext}`
 
     // Dedicated download Blob URL with deferred revoke so subsequent previews never break Save-As
-    const dlUrl = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: info.mime }))
-    triggerBlobDownload(dlUrl, filename)
-    setTimeout(() => URL.revokeObjectURL(dlUrl), 60_000)
+    downloadBlob(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: info.mime }), filename, 60_000)
 
     if (container === 'jpeg') {
       showResult(bytes)
       lastRenderedSettings = settings
       needsRenderText.classList.remove('visible')
-    } else {
-      // Browsers cannot render TIFF/HEIF directly in <img>; keep preview visible
-      revokeFullRenderBlob()
     }
   } catch (err) {
     if (!(err instanceof CancelledError)) {
@@ -3887,7 +3913,6 @@ function resetApp() {
   splitMode = false
   updateSplitOverlay()
   zebraCanvas.hidden = true
-  revokeFullRenderBlob()
   originalPreviewMode = null
   originalRefreshPromise = null
   showingOriginal = false
@@ -4756,6 +4781,7 @@ batchCancelBtn.addEventListener('click', () => {
 
 batchStartBtn.addEventListener('click', async () => {
   if (!camera || !folderHandle || folderEntries.length === 0 || batchAbort) return
+  if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null }
   const subName = batchSubfolderInput.value.trim().replace(/[\\/]/g, '') || 'FilmKit_Export'
   const conflict = batchConflictSelect.value === 'overwrite' ? 'overwrite' : 'skip'
 
@@ -4943,17 +4969,18 @@ window.addEventListener('drop', async (e) => {
   const dt = e.dataTransfer
   if (!dt) return
 
-  // Check for dropped folder or FileSystemFileHandle via File System Access API
+  // Synchronously snapshot dt.files and handle promises before any await (DataTransfer locks after dispatch)
+  const files = Array.from(dt.files ?? [])
   const items = Array.from(dt.items ?? [])
-  const handles: Array<FileSystemFileHandle | FileSystemDirectoryHandle> = []
-  for (const item of items) {
+  const handlePromises = items.map((item) => {
     if (item.kind === 'file' && typeof item.getAsFileSystemHandle === 'function') {
-      try {
-        const h = await item.getAsFileSystemHandle()
-        if (h) handles.push(h)
-      } catch { /* fallback to dt.files */ }
+      return Promise.resolve(item.getAsFileSystemHandle()).catch(() => null)
     }
-  }
+    return Promise.resolve(null)
+  })
+  const handles = (await Promise.all(handlePromises)).filter(
+    (h): h is FileSystemFileHandle | FileSystemDirectoryHandle => h !== null,
+  )
 
   const dirHandle = handles.find((h): h is FileSystemDirectoryHandle => h.kind === 'directory')
   if (dirHandle) {
@@ -4965,7 +4992,6 @@ window.addEventListener('drop', async (e) => {
     return
   }
 
-  const files = Array.from(dt.files ?? [])
   if (files.length === 0) return
 
   const rafIdx = files.findIndex(f => /\.raf$/i.test(f.name))
@@ -4974,8 +5000,10 @@ window.addEventListener('drop', async (e) => {
       await showDialog('Camera Not Connected', 'Connect your camera before opening a RAF file.', [{ label: 'OK', primary: true }])
       return
     }
-    const maybeHandle = handles[rafIdx]
-    const fileHandle = maybeHandle && maybeHandle.kind === 'file' ? maybeHandle : null
+    const targetName = files[rafIdx].name
+    const fileHandle = handles.find(
+      (h): h is FileSystemFileHandle => h.kind === 'file' && h.name === targetName,
+    ) ?? null
     await openRafFile(files[rafIdx], fileHandle)
     return
   }

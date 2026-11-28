@@ -71,16 +71,16 @@ FilmKit Studio's protocol implementation was built with the following reference 
 
 The camera's `0xD185` profile format uses a fixed `0x201`-byte header followed by up to 29 `uint32` parameters (629 bytes standard). FilmKit Studio uses a patch-based approach: copy the base profile byte-for-byte and only overwrite fields the user changed, preserving EXIF sentinel values and camera metadata.
 
-Huge Thanks to all the contributors and maintainers of the above libraries as well as the creator of the original filmkit.
+Huge thanks to all the contributors and maintainers of the above libraries as well as the creator of the original FilmKit.
 
 <details>
 <summary><b>AI Disclaimer.</b></summary>
 
-AI was used to write most of the changes made in under human direction, supervision, and code review. All changes were also manually tested on Chrome on Linux connected to my X-T5.
+AI was used to write most of the changes under human direction, supervision, and code review. All changes were also manually tested on Chrome on Linux connected to my X-T5.
 
 All changes are based on the source material above and manual testing. No decompilation of Fujifilm binaries occurred.
 
-**Why?** while I do enjoy photography 'without AI', using an LLM to rapidly iterate and make changes to this project was, for me, acceptable. Now I can get back to take photos and edit them on my Linux laptop.
+**Why?** While I do enjoy photography 'without AI', using an LLM to rapidly iterate and make changes to this project was, for me, acceptable. Now I can get back to taking photos and editing them on my Linux laptop.
 
 </details>
 

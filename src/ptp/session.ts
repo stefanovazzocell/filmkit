@@ -779,7 +779,7 @@ export class FujiCamera implements CameraBackend {
           const prop = await this.readProp(propId)
           if (!prop) continue
           let pct: number | null = null
-          if (typeof prop.value === 'string') {
+          if (typeof prop.value === 'string' && !/^\s*0x/i.test(prop.value)) {
             const m = prop.value.match(/^\s*(\d+)/)
             if (m) pct = parseInt(m[1], 10)
           } else if (typeof prop.value === 'number' && Number.isFinite(prop.value)) {
