@@ -38,9 +38,6 @@ export const MONOCHROME_TONE_SIMS: Set<number> = new Set([
   FilmSim.Acros, FilmSim.AcrosYe, FilmSim.AcrosR, FilmSim.AcrosG,
 ])
 
-/** Alias retained for callers checking whether Color adjustment is disabled. */
-export const MONOCHROME_SIMS: Set<number> = NO_COLOR_SIMS
-
 export const FilmSimLabels: Record<number, string> = {
   [FilmSim.Provia]:       'Provia (Standard)',
   [FilmSim.Velvia]:       'Velvia (Vivid)',

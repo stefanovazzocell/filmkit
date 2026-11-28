@@ -38,13 +38,12 @@ export function buildBackupFromStore(
   const dateStr = now.toISOString().slice(0, 10)
   const slots: Array<BackupSlotEntry | null> = store.slotMap.map((id, i) => {
     if (!id) return null
-    const wc = workingCopies.get(id)
-    const p = store.presets.get(id)
-    if (!p && !wc) return null
+    const src = workingCopies.get(id) ?? store.presets.get(id)
+    if (!src) return null
     return {
       slot: i + 1,
-      name: sanitizePresetName(wc?.name ?? p!.name),
-      values: { ...(wc?.values ?? p!.values) },
+      name: sanitizePresetName(src.name),
+      values: { ...src.values },
     }
   })
 

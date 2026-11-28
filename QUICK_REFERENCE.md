@@ -43,7 +43,7 @@ src/
 ├── ptp/
 │   ├── backend.ts           Atomic, serializable CameraBackend interface (convert, convertBatch, presets, battery)
 │   ├── session.ts           FujiCamera implementation: connect, convert, writePreset, 0xD36B battery, queue
-│   ├── transport.ts         WebUSB bulk transfer I/O with timeouts & 512 MB response ceiling
+│   ├── transport.ts         WebUSB bulk transfer I/O with timeouts & 768 MB response ceiling
 │   ├── container.ts         Zero-copy PTP container pack/unpack
 │   └── constants.ts         PTP opcodes, Fuji property IDs
 └── util/

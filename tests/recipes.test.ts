@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { RECIPE_CATALOG } from '../src/recipes/catalog.ts'
 import {
   FilmSimLabels,
-  MONOCHROME_SIMS,
+  NO_COLOR_SIMS,
   WBMode,
   WBModeLabels,
   WB_KELVIN_PRESETS,
@@ -53,7 +53,7 @@ describe('curated recipe catalog', () => {
       const props = translateUIToPresetProps(recipe.values)
       assert.ok(props.length >= 16, `unexpected prop count for ${recipe.id}`)
 
-      const isMono = MONOCHROME_SIMS.has(recipe.values.filmSimulation)
+      const isMono = NO_COLOR_SIMS.has(recipe.values.filmSimulation)
       const hasColorProp = props.some(p => p.id === 0xD19F)
       assert.equal(hasColorProp, !isMono, `Color prop mismatch for ${recipe.id}`)
 

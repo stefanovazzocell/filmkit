@@ -1,9 +1,8 @@
 /**
- * Fujifilm camera session — high-level operations over PTP.
+ * Fujifilm camera session — high-level PTP operations implementing CameraBackend.
  *
- * This is the port of rawji's FujiCamera class (fuji_usb.py).
- * Phase 1 implements: connect, openSession, closeSession.
- * Phases 2-3 will add: sendRaf, getProfile, setProfile, triggerConversion, waitForResult.
+ * Handles WebUSB session lifecycle, serialized command queue (latest-wins for previews),
+ * C1–C7 preset scan/write/verify, 0xD36B battery level, and atomic RAW conversion.
  */
 
 import { USBTransport, type LogFn } from './transport.ts'
@@ -68,14 +67,14 @@ interface QueueItem {
   reject: (reason: unknown) => void
 }
 
-/** Smart-decode raw property bytes: PTP string, int16, uint32, or hex */
+/** Smart-decode raw property bytes: PTP string, int16, int32, or hex */
 function decodePropValue(data: Uint8Array): number | string {
-  // Try PTP string: first byte = numChars, followed by UCS-2LE
-  // Heuristic: if length ≥ 3 and first byte × 2 + 1 ≈ total length, it's a string
-  if (data.length >= 3) {
+  // Valid PTP string: 1-byte char count (including NUL) + numChars × 2 UTF-16LE bytes (always odd length, NUL-terminated).
+  // Checking exact odd length + NUL terminator avoids misfiring on 2-byte/4-byte numeric properties (e.g. int32 value 2).
+  if (data.length >= 3 && (data.length & 1) === 1) {
     const numChars = data[0]
     const expectedLen = 1 + numChars * 2
-    if (numChars >= 2 && (expectedLen === data.length || expectedLen === data.length + 1)) {
+    if (numChars >= 1 && expectedLen === data.length && data[data.length - 2] === 0 && data[data.length - 1] === 0) {
       return parsePTPStringRaw(data)
     }
   }
@@ -409,6 +408,9 @@ export class FujiCamera implements CameraBackend {
             const propName = FujiPropNames[s.id] ?? '0x' + s.id.toString(16)
             return { ok: false, warnings: [`${propName}: verify mismatch after successful write`] }
           }
+        } else {
+          const propName = FujiPropNames[s.id] ?? '0x' + s.id.toString(16)
+          warnings.push(`${propName}: verify length mismatch (wrote ${s.bytes.length}B, read ${rb.bytes.length}B)`)
         }
       }
 
