@@ -16,10 +16,12 @@ export type LogFn = (msg: string) => void
 
 const CHUNK_SIZE = 512 * 1024 // 512KB — matches rawji's chunking
 const DEFAULT_TIMEOUT = 5000
+const MAX_RESPONSE_SIZE = 768 * 1024 * 1024 // 768MB — accommodates GFX100 16-bit TIFFs
 
 export class USBTransport {
   device: USBDevice | null = null
   private epOut = 0
+  private epOutPacketSize = 512
   private epIn = 0
   private log: LogFn
 
@@ -70,6 +72,10 @@ export class USBTransport {
 
       return { ok: true }
     } catch (err) {
+      if (this.device) {
+        try { await this.device.close() } catch { /* ignore */ }
+        this.device = null
+      }
       if (err instanceof DOMException && err.name === 'NotFoundError') {
         this.log('No camera selected')
         return { ok: false, error: 'cancelled', detail: 'No camera selected' }
@@ -125,7 +131,10 @@ export class USBTransport {
 
     for (const ep of alt.endpoints) {
       if (ep.type === 'bulk') {
-        if (ep.direction === 'out') this.epOut = ep.endpointNumber
+        if (ep.direction === 'out') {
+          this.epOut = ep.endpointNumber
+          this.epOutPacketSize = ep.packetSize || 512
+        }
         if (ep.direction === 'in') this.epIn = ep.endpointNumber
       }
     }
@@ -153,42 +162,80 @@ export class USBTransport {
       }
       offset += chunk.length
     }
+
+    // Send Zero-Length Packet (ZLP) when transfer ends on an exact USB packet boundary
+    if (data.length > 0 && data.length % this.epOutPacketSize === 0) {
+      const zlp = await this.transferOut(new Uint8Array(0))
+      if (zlp.status !== 'ok') {
+        throw new Error(`USB ZLP write failed: ${zlp.status}`)
+      }
+    }
   }
 
   /**
    * Receive a PTP container, handling multi-packet responses.
    *
    * Reads the first chunk to get the container length from the header,
-   * then continues reading until we have all the bytes.
+   * preallocates the exact buffer, and reads remaining bytes directly into it.
    */
   async recv(timeout = DEFAULT_TIMEOUT): Promise<PTPContainerData> {
-    // First read
-    const firstResult = await this.transferIn(CHUNK_SIZE, timeout)
-    if (firstResult.status !== 'ok' || !firstResult.data) {
-      throw new Error(`USB read failed: ${firstResult.status}`)
+    // First read (tolerate a leading 0-byte ZLP)
+    let firstChunk: Uint8Array | null = null
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const res = await this.transferIn(CHUNK_SIZE, timeout)
+      if (res.status !== 'ok' || !res.data) {
+        throw new Error(`USB read failed: ${res.status}`)
+      }
+      const view = new Uint8Array(res.data.buffer, res.data.byteOffset, res.data.byteLength)
+      if (view.length > 0) {
+        firstChunk = view
+        break
+      }
+    }
+    if (!firstChunk) {
+      throw new Error('USB read returned empty data')
     }
 
-    let data = new Uint8Array(firstResult.data.buffer)
+    const totalLength = containerLength(firstChunk)
+    if (totalLength < 12) {
+      throw new Error(`Invalid PTP container length: ${totalLength}`)
+    }
+    if (totalLength > MAX_RESPONSE_SIZE) {
+      throw new Error(`Response too large: ${totalLength} bytes`)
+    }
+    if (firstChunk.length >= totalLength) {
+      return unpackContainer(firstChunk.subarray(0, totalLength))
+    }
 
-    // Check if we need more data
-    const totalLength = containerLength(data)
-    while (data.length < totalLength) {
+    const combined = new Uint8Array(totalLength)
+    combined.set(firstChunk, 0)
+    let received = firstChunk.length
+    let zeroReads = 0
+
+    while (received < totalLength) {
       const moreResult = await this.transferIn(CHUNK_SIZE, timeout)
       if (moreResult.status !== 'ok' || !moreResult.data) {
         throw new Error(`USB read continuation failed: ${moreResult.status}`)
       }
-      const more = new Uint8Array(moreResult.data.buffer)
-      const combined = new Uint8Array(data.length + more.length)
-      combined.set(data)
-      combined.set(more, data.length)
-      data = combined
-
-      if (data.length > 100 * 1024 * 1024) {
-        throw new Error(`Response too large: ${data.length} bytes`)
+      const more = new Uint8Array(
+        moreResult.data.buffer,
+        moreResult.data.byteOffset,
+        moreResult.data.byteLength,
+      )
+      if (more.length === 0) {
+        // Tolerate a single 0-byte ZLP mid-stream, abort on consecutive empty reads
+        if (++zeroReads > 1) {
+          throw new Error(`Short container: got ${received} of ${totalLength} bytes`)
+        }
+        continue
       }
+      zeroReads = 0
+      const toCopy = Math.min(more.length, totalLength - received)
+      combined.set(more.subarray(0, toCopy), received)
+      received += toCopy
     }
 
-    return unpackContainer(data)
+    return unpackContainer(combined)
   }
 
   /**
@@ -226,6 +273,9 @@ export class USBTransport {
 
     if (resp.type !== ContainerType.Response) {
       throw new Error(`Expected RESPONSE, got type 0x${resp.type.toString(16)}`)
+    }
+    if (resp.transactionId !== transactionId) {
+      throw new Error(`PTP transaction ID mismatch: expected ${transactionId}, got ${resp.transactionId}`)
     }
 
     return { code: resp.code, params: resp.params, data }
@@ -267,6 +317,9 @@ export class USBTransport {
     if (resp.type !== ContainerType.Response) {
       throw new Error(`Expected RESPONSE, got type 0x${resp.type.toString(16)}`)
     }
+    if (resp.transactionId !== transactionId) {
+      throw new Error(`PTP transaction ID mismatch: expected ${transactionId}, got ${resp.transactionId}`)
+    }
 
     return { code: resp.code, params: resp.params }
   }
@@ -277,17 +330,15 @@ export class USBTransport {
    */
   fireCloseSession(): void {
     if (!this.device) return
-    try {
-      this.send({
-        type: ContainerType.Command,
-        code: PTPOp.CloseSession,
-        transactionId: this.nextTransactionId(),
-        params: [],
-        data: new Uint8Array(0),
-      })
-    } catch {
-      // Best-effort — ignore errors
-    }
+    this.send({
+      type: ContainerType.Command,
+      code: PTPOp.CloseSession,
+      transactionId: this.nextTransactionId(),
+      params: [],
+      data: new Uint8Array(0),
+    }).catch(() => {
+      // Best-effort — suppress unhandled rejection on unload/disconnect
+    })
   }
 
   // -- Private helpers --
@@ -298,17 +349,29 @@ export class USBTransport {
     return ++this._transactionId
   }
 
-  /** transferOut with the device, small wrapper for readability */
-  private transferOut(data: Uint8Array<ArrayBuffer>): Promise<USBOutTransferResult> {
-    return this.device!.transferOut(this.epOut, data)
+  /** Race a USB transfer against a timeout, clearing the timer and suppressing late rejections. */
+  private withTimeout<T>(transfer: Promise<T>, timeout: number, label: string): Promise<T> {
+    let timerId: ReturnType<typeof setTimeout> | undefined
+    const timer = new Promise<T>((_, reject) => {
+      timerId = setTimeout(() => {
+        transfer.catch(() => {}) // prevent unhandled rejection if transfer fails after timeout
+        reject(new Error(`${label} (${timeout}ms)`))
+      }, timeout)
+    })
+    return Promise.race([transfer, timer]).finally(() => {
+      if (timerId !== undefined) clearTimeout(timerId)
+    })
   }
 
-  /** transferIn with timeout (WebUSB has no native timeout) */
+  /** transferOut with timeout and null-device guard */
+  private transferOut(data: Uint8Array<ArrayBuffer>, timeout = 30_000): Promise<USBOutTransferResult> {
+    if (!this.device) return Promise.reject(new Error('USB device not connected'))
+    return this.withTimeout(this.device.transferOut(this.epOut, data), timeout, 'USB write timeout')
+  }
+
+  /** transferIn with timeout and null-device guard */
   private transferIn(length: number, timeout: number): Promise<USBInTransferResult> {
-    const transfer = this.device!.transferIn(this.epIn, length)
-    const timer = new Promise<USBInTransferResult>((_, reject) =>
-      setTimeout(() => reject(new Error(`USB read timeout (${timeout}ms)`)), timeout)
-    )
-    return Promise.race([transfer, timer])
+    if (!this.device) return Promise.reject(new Error('USB device not connected'))
+    return this.withTimeout(this.device.transferIn(this.epIn, length), timeout, 'USB read timeout')
   }
 }

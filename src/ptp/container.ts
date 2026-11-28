@@ -55,14 +55,18 @@ export function unpackContainer(raw: Uint8Array): PTPContainerData {
   }
 
   const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength)
-  const _length = unpackU32(view, 0)
+  const totalLen = unpackU32(view, 0)
+  if (totalLen < HEADER_SIZE) {
+    throw new Error(`Invalid PTP container length: ${totalLen} (minimum ${HEADER_SIZE})`)
+  }
   const type = unpackU16(view, 4)
   const code = unpackU16(view, 6)
   const transactionId = unpackU32(view, 8)
 
-  const rest = raw.slice(HEADER_SIZE)
+  const end = Math.min(raw.length, totalLen)
+  const rest = raw.subarray(HEADER_SIZE, end) as Uint8Array<ArrayBuffer>
   const params: number[] = []
-  let data = new Uint8Array(0)
+  let data: Uint8Array<ArrayBuffer> = new Uint8Array(0)
 
   if (type === ContainerType.Data) {
     // DATA: everything after header is payload

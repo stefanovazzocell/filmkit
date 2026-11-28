@@ -9,6 +9,8 @@
 import { USBTransport, type LogFn } from './transport.ts'
 import { PTPOp, PTPResp, FujiOp, FujiProp, FujiPropNames, respName } from './constants.ts'
 import { packU16, packU32, packPTPString, concat, PTPReader, parsePTPStringRaw } from '../util/binary.ts'
+import { patchProfile, readIOPCode } from '../profile/d185.ts'
+import type { CameraBackend, ConvertRequest, ConvertResponse } from './backend.ts'
 
 // ==========================================================================
 // Types for device inspection
@@ -37,6 +39,17 @@ export interface PresetData {
   settings: RawProp[]
 }
 
+export interface ConvertOptions {
+  /** true → 0xD183=1 (full render at profile FileType/Size/Quality); false → 0xD183=0 (preview) */
+  fullResolution?: boolean
+  /** true → download only GetThumb (0x100A, ~40KB 640×480) with fallback to GetObject */
+  thumbnail?: boolean
+  /** Timeout waiting for conversion handle in ms (default 30s, 60s for full renders) */
+  timeoutMs?: number
+  /** true → latest-wins 'render' queue tag (default: !fullResolution); false → non-cancellable 'default' */
+  cancellable?: boolean
+}
+
 // ==========================================================================
 // Command queue — serializes camera I/O, latest-wins for renders
 // ==========================================================================
@@ -46,7 +59,7 @@ export class CancelledError extends Error {
   constructor() { super('Cancelled') }
 }
 
-type QueueTag = 'render' | 'default'
+type QueueTag = 'render' | 'load' | 'default'
 
 interface QueueItem {
   tag: QueueTag
@@ -82,10 +95,11 @@ function decodePropValue(data: Uint8Array): number | string {
   return '0x' + Array.from(data.slice(0, 16)).map(b => b.toString(16).padStart(2, '0')).join('')
 }
 
-export class FujiCamera {
+export class FujiCamera implements CameraBackend {
   private transport: USBTransport
   private log: LogFn
   private sessionOpen = false
+  private loadedRafId: string | null = null
 
   /** Camera model name from PTP DeviceInfo (e.g. "X100VI") */
   modelName = ''
@@ -110,10 +124,11 @@ export class FujiCamera {
    * Tag 'render' enables latest-wins: pending renders are cancelled when a new one arrives.
    */
   private enqueue<T>(tag: QueueTag, fn: () => Promise<T>): Promise<T> {
-    if (tag === 'render') {
-      // Latest-wins: cancel any pending renders
+    if (tag === 'render' || tag === 'load') {
+      // Latest-wins: cancel pending renders (and pending loads when a new load arrives)
       for (let i = this.queue.length - 1; i >= 0; i--) {
-        if (this.queue[i].tag === 'render') {
+        const queuedTag = this.queue[i].tag
+        if (queuedTag === 'render' || (tag === 'load' && queuedTag === 'load')) {
           this.queue[i].reject(new CancelledError())
           this.queue.splice(i, 1)
         }
@@ -152,6 +167,10 @@ export class FujiCamera {
     return this.transport.device !== null
   }
 
+  get usbDevice(): USBDevice | null {
+    return this.transport.device
+  }
+
   get deviceName(): string {
     return this.transport.device?.productName ?? 'Unknown camera'
   }
@@ -161,7 +180,10 @@ export class FujiCamera {
     const result = await this.transport.connect()
     if (!result.ok) return result
 
-    if (!await this.openSession()) return { ok: false, error: 'other' }
+    if (!await this.openSession()) {
+      await this.transport.disconnect()
+      return { ok: false, error: 'other' }
+    }
 
     // Fetch model name + supported properties from PTP DeviceInfo
     try {
@@ -182,11 +204,18 @@ export class FujiCamera {
     }
   }
 
-  /** Disconnect (close session + release USB). Cancels all pending queue items. */
-  async disconnect(): Promise<void> {
+  /** Disconnect (close session + release USB). Pass skipCloseSession=true on physical unplug. */
+  async disconnect(skipCloseSession = false): Promise<void> {
     this.clearQueue()
+    this.rafLoaded = false
+    this.baseProfile = null
+    this.loadedRafId = null
     if (this.sessionOpen) {
-      await this.closeSession()
+      if (skipCloseSession) {
+        this.sessionOpen = false
+      } else {
+        await this.closeSession()
+      }
     }
     await this.transport.disconnect()
   }
@@ -246,8 +275,8 @@ export class FujiCamera {
   // Device inspection — enumerate & read camera properties
   // ==========================================================================
 
-  /** Read PTP DeviceInfo to discover supported operations and properties */
-  async getDeviceInfo(): Promise<DeviceInfo> {
+  /** Internal non-enqueued DeviceInfo fetch (called by getDeviceInfo and scanProperties). */
+  private async fetchDeviceInfo(): Promise<DeviceInfo> {
     const { code, data } = await this.transport.sendCommand(PTPOp.GetDeviceInfo)
     if (code !== PTPResp.OK) {
       throw new Error(`GetDeviceInfo failed: ${respName(code)}`)
@@ -275,6 +304,11 @@ export class FujiCamera {
     return { model, serialNumber, manufacturer, deviceVersion, properties, operations }
   }
 
+  /** Read PTP DeviceInfo to discover supported operations and properties */
+  async getDeviceInfo(): Promise<DeviceInfo> {
+    return this.enqueue('default', () => this.fetchDeviceInfo())
+  }
+
   /** Read a single property value (GetDevicePropValue), smart-decoded */
   async readProp(propId: number): Promise<RawProp | null> {
     try {
@@ -290,37 +324,29 @@ export class FujiCamera {
     }
   }
 
-  /** Write a uint16 value to a device property */
-  async writePropU16(propId: number, value: number): Promise<boolean> {
-    const data = packU16(value) as Uint8Array<ArrayBuffer>
+  /** Internal helper for SetDevicePropValue. */
+  private async writeProp(propId: number, data: Uint8Array<ArrayBuffer>): Promise<boolean> {
     const { code } = await this.transport.sendDataCommand(
       PTPOp.SetDevicePropValue, [propId], data,
     )
     return code === PTPResp.OK
+  }
+
+  /** Write a uint16 value to a device property */
+  async writePropU16(propId: number, value: number): Promise<boolean> {
+    return this.writeProp(propId, packU16(value) as Uint8Array<ArrayBuffer>)
   }
 
   /** Write raw bytes to a device property */
   async writePropRaw(propId: number, bytes: Uint8Array): Promise<boolean> {
-    const data = new Uint8Array(bytes) as Uint8Array<ArrayBuffer>
-    const { code } = await this.transport.sendDataCommand(
-      PTPOp.SetDevicePropValue, [propId], data,
-    )
-    return code === PTPResp.OK
+    return this.writeProp(propId, new Uint8Array(bytes) as Uint8Array<ArrayBuffer>)
   }
 
   /** Write a PTP string to a device property */
   async writePropString(propId: number, value: string): Promise<boolean> {
-    const data = packPTPString(value) as Uint8Array<ArrayBuffer>
-    const { code } = await this.transport.sendDataCommand(
-      PTPOp.SetDevicePropValue, [propId], data,
-    )
-    return code === PTPResp.OK
+    return this.writeProp(propId, packPTPString(value) as Uint8Array<ArrayBuffer>)
   }
 
-  /**
-   * Write a complete preset to a camera slot with verification.
-   * Returns { ok, errors }. Errors list any properties that failed to write or verify.
-   */
   /**
    * Write a complete preset to a camera slot with verification.
    * Returns { ok, warnings }. Write failures on individual properties are
@@ -341,9 +367,17 @@ export class FujiCamera {
       }
       await new Promise(r => setTimeout(r, 100))
 
-      // 2. Write name — fatal if fails
+      // 2. Write and immediately verify name before mutating 24 settings
       if (!await this.writePropString(0xD18D, name)) {
         return { ok: false, warnings: ['Failed to write preset name'] }
+      }
+      const verifyName = await this.readProp(0xD18D)
+      if (verifyName && typeof verifyName.value === 'string' && verifyName.value !== name) {
+        if (verifyName.value.length > 0 && name.startsWith(verifyName.value)) {
+          warnings.push(`Name truncated by camera to "${verifyName.value}"`)
+        } else {
+          return { ok: false, warnings: [`Name verify failed: wrote "${name}" read "${verifyName.value}"`] }
+        }
       }
 
       // 3. Write all settings — track which succeeded for verification
@@ -361,13 +395,7 @@ export class FujiCamera {
         }
       }
 
-      // 4. Verify name
-      const verifyName = await this.readProp(0xD18D)
-      if (verifyName && typeof verifyName.value === 'string' && verifyName.value !== name) {
-        return { ok: false, warnings: [`Name verify failed: wrote "${name}" read "${verifyName.value}"`] }
-      }
-
-      // 5. Verify only successfully written properties
+      // 4. Verify only successfully written properties
       for (const s of settings) {
         if (!written.has(s.id)) continue
         const rb = await this.readProp(s.id)
@@ -400,7 +428,7 @@ export class FujiCamera {
   /** Scan all Fuji vendor properties (uses GetDevicePropValue) */
   async scanProperties(): Promise<RawProp[]> {
     return this.enqueue('default', async () => {
-      const info = await this.getDeviceInfo()
+      const info = await this.fetchDeviceInfo()
       const fujiProps = info.properties.filter(p => p >= 0xD000)
       this.log(`Scanning ${fujiProps.length} Fuji properties...`)
 
@@ -557,7 +585,11 @@ export class FujiCamera {
       throw new Error('Profile data is empty — is a RAF file loaded?')
     }
 
-    this.log(`Profile received: ${data.length} bytes`)
+    const nProps = data.length >= 2
+      ? new DataView(data.buffer, data.byteOffset, data.byteLength).getUint16(0, true)
+      : 0
+    const iopCode = readIOPCode(data) ?? 'unknown'
+    this.log(`Profile received: ${data.length} bytes (n_props=${nProps}, IOPCode=${iopCode})`)
     return data
   }
 
@@ -582,11 +614,15 @@ export class FujiCamera {
     this.log('Profile sent')
   }
 
-  /** Trigger RAW conversion (set property 0xD183 to 0) */
-  async triggerConversion(): Promise<void> {
-    this.log('Triggering conversion...')
+  /**
+   * Trigger RAW conversion (property 0xD183).
+   *   0 = fast preview (reduced resolution)
+   *   1 = full-resolution render honoring profile FileType / ImageSize / ImageQuality
+   */
+  async triggerConversion(fullResolution = false): Promise<void> {
+    this.log(`Triggering conversion (${fullResolution ? 'full' : 'preview'})...`)
 
-    const data = packU16(0) as Uint8Array<ArrayBuffer>
+    const data = packU16(fullResolution ? 1 : 0) as Uint8Array<ArrayBuffer>
     const { code } = await this.transport.sendDataCommand(
       PTPOp.SetDevicePropValue,
       [FujiProp.StartRawConversion],
@@ -601,13 +637,13 @@ export class FujiCamera {
   }
 
   /**
-   * Poll for the converted JPEG and download it.
+   * Poll for the converted image and download it.
    *
    * After triggering conversion, the camera processes the RAF and creates
-   * a temporary JPEG object. We poll GetObjectHandles until it appears,
-   * download it, then delete the temp object.
+   * a temporary object. We poll GetObjectHandles until it appears,
+   * download it (via GetThumb if thumbnail=true, else GetObject), then delete it.
    */
-  async waitForResult(timeoutMs = 30_000): Promise<Uint8Array> {
+  async waitForResult(timeoutMs = 30_000, thumbnail = false): Promise<Uint8Array> {
     this.log('Waiting for result...')
     const start = Date.now()
 
@@ -630,73 +666,230 @@ export class FujiCamera {
           const handle = view.getUint32(4, true)
           this.log(`Conversion complete (handle=0x${handle.toString(16).padStart(8, '0')})`)
 
-          // Download the JPEG
-          this.log('Downloading JPEG...')
-          const getResult = await this.transport.sendCommand(
-            PTPOp.GetObject,
-            [handle],
-            60_000, // Large JPEGs may take a moment
-          )
-
-          if (getResult.code !== PTPResp.OK) {
-            throw new Error(`GetObject failed: ${respName(getResult.code)}`)
-          }
-
-          const jpeg = getResult.data
-          const sizeMB = (jpeg.length / 1024 / 1024).toFixed(1)
-          this.log(`Downloaded ${sizeMB} MB`)
-
-          // Clean up temp object
           try {
-            await this.transport.sendCommand(PTPOp.DeleteObject, [handle])
-          } catch {
-            // Non-fatal
-          }
+            let image: Uint8Array | null = null
+            if (thumbnail) {
+              this.log('Downloading thumbnail...')
+              const thumbResult = await this.transport.sendCommand(
+                PTPOp.GetThumb,
+                [handle],
+                15_000,
+              )
+              if (thumbResult.code === PTPResp.OK && thumbResult.data.length > 0) {
+                image = thumbResult.data
+              } else {
+                this.log(`GetThumb unavailable (${respName(thumbResult.code)}), falling back to full download`)
+              }
+            }
 
-          return jpeg
+            if (!image) {
+              this.log('Downloading image...')
+              const getResult = await this.transport.sendCommand(
+                PTPOp.GetObject,
+                [handle],
+                120_000, // Large 16-bit TIFFs (~240 MB) need extra transfer time
+              )
+
+              if (getResult.code !== PTPResp.OK) {
+                throw new Error(`GetObject failed: ${respName(getResult.code)}`)
+              }
+              image = getResult.data
+            }
+
+            const sizeLabel = image.length >= 1024 * 1024
+              ? `${(image.length / 1024 / 1024).toFixed(1)} MB`
+              : `${Math.round(image.length / 1024)} KB`
+            this.log(`Downloaded ${sizeLabel}`)
+
+            return image
+          } finally {
+            // Always clean up temp object even if download fails or times out
+            try {
+              await this.transport.sendCommand(PTPOp.DeleteObject, [handle])
+            } catch {
+              // Non-fatal
+            }
+          }
         }
       }
 
-      // Poll every second
-      await new Promise(r => setTimeout(r, 1000))
+      // Poll every 100ms for snappy preview turnaround
+      await new Promise(r => setTimeout(r, 100))
     }
 
     throw new Error(`Conversion timeout after ${timeoutMs / 1000}s`)
+  }
+
+  /** Delete any leftover temp objects from a previously timed-out conversion. */
+  private async deleteStaleHandles(): Promise<void> {
+    try {
+      const { code, data } = await this.transport.sendCommand(
+        PTPOp.GetObjectHandles,
+        [0xFFFFFFFF, 0x0000, 0x00000000],
+      )
+      if (code !== PTPResp.OK || data.length < 4) return
+      const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
+      const count = Math.min(view.getUint32(0, true), Math.floor((data.length - 4) / 4))
+      for (let i = 0; i < count; i++) {
+        const handle = view.getUint32(4 + i * 4, true)
+        this.log(`Cleaning stale object handle 0x${handle.toString(16).padStart(8, '0')}`)
+        try {
+          await this.transport.sendCommand(PTPOp.DeleteObject, [handle])
+        } catch {
+          // Non-fatal
+        }
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  /** Shared conversion tail: clean stale handles, set profile, trigger, wait for result. */
+  private async runConversion(
+    profile: Uint8Array<ArrayBuffer>,
+    options?: ConvertOptions,
+  ): Promise<Uint8Array> {
+    const full = options?.fullResolution ?? false
+    const thumb = options?.thumbnail ?? false
+    const timeoutMs = options?.timeoutMs ?? (full ? 60_000 : 30_000)
+
+    await this.deleteStaleHandles()
+    await this.setProfile(profile)
+    await this.triggerConversion(full)
+    return this.waitForResult(timeoutMs, thumb)
+  }
+
+  /** Queue-safe single device property read for external callers. */
+  async readProperty(propId: number): Promise<RawProp | null> {
+    return this.enqueue('default', () => this.readProp(propId))
+  }
+
+  /**
+   * Read camera battery percentage (0–100), serialized through the command queue.
+   * Prefers Fujifilm 0xD36B (BatteryInfo2, comma-separated string like "75,0,0")
+   * over standard PTP 0x5001 (BatteryLevel). Does NOT use raw 0xD36A (BatteryInfo1),
+   * which encodes Fuji's internal bar/state enum (e.g. 11 for ~75%) rather than percent.
+   */
+  async getBatteryLevel(): Promise<number | null> {
+    return this.enqueue('default', async () => {
+      const candidates = [FujiProp.BatteryInfo2, FujiProp.BatteryLevel]
+      for (const propId of candidates) {
+        if (this.supportedProperties.size > 0 && !this.supportedProperties.has(propId)) continue
+        try {
+          const prop = await this.readProp(propId)
+          if (!prop) continue
+          let pct: number | null = null
+          if (typeof prop.value === 'string') {
+            const m = prop.value.match(/^\s*(\d+)/)
+            if (m) pct = parseInt(m[1], 10)
+          } else if (typeof prop.value === 'number' && Number.isFinite(prop.value)) {
+            pct = prop.value
+          }
+          if (pct !== null && pct >= 0 && pct <= 100) {
+            return Math.round(pct)
+          }
+        } catch {
+          // Try next candidate
+        }
+      }
+      return null
+    })
+  }
+
+  /**
+   * Single atomic, serializable RAW conversion operation.
+   * Uploads `req.raf` if provided and not already loaded (`req.rafId !== loadedRafId`),
+   * reads `baseProfile`, patches with `req.params` (or standardizes to 629B), triggers `0xD183`,
+   * waits for the ISP result, and returns `{ image, baseProfile }`.
+   */
+  async convert(req: ConvertRequest): Promise<ConvertResponse> {
+    const full = req.options?.fullResolution ?? false
+    const mayUpload = req.raf !== undefined && (
+      !this.rafLoaded || !this.baseProfile || !req.rafId || req.rafId !== this.loadedRafId
+    )
+    const tag: QueueTag = mayUpload
+      ? (req.options?.cancellable ? 'load' : 'default')
+      : ((req.options?.cancellable ?? !full) ? 'render' : 'default')
+
+    return this.enqueue(tag, async () => {
+      // Re-evaluate inside the serialized queue so concurrent convert() calls never double-upload
+      const needsUpload = req.raf !== undefined && (
+        !this.rafLoaded || !this.baseProfile || !req.rafId || req.rafId !== this.loadedRafId
+      )
+      if (needsUpload) {
+        this.rafLoaded = false
+        this.baseProfile = null
+        this.loadedRafId = null
+        await this.sendRaf(req.raf!)
+        this.baseProfile = await this.getProfile()
+        this.rafLoaded = true
+        this.loadedRafId = req.rafId ?? null
+      } else if (!this.rafLoaded || !this.baseProfile) {
+        throw new Error('No RAF loaded — provide req.raf')
+      }
+
+      const profile = patchProfile(this.baseProfile, req.params ?? {})
+      const image = await this.runConversion(profile, req.options)
+      return { image, baseProfile: this.baseProfile }
+    })
+  }
+
+  /** Sequentially convert a sequence of requests via convert(). */
+  async *convertBatch(
+    requests: Iterable<ConvertRequest> | AsyncIterable<ConvertRequest>,
+    signal?: AbortSignal,
+  ): AsyncGenerator<ConvertResponse> {
+    for await (const req of requests) {
+      if (signal?.aborted) break
+      yield await this.convert(req)
+    }
   }
 
   /**
    * Upload a RAF and cache the base profile. Call this once per file.
    * After this, use reconvert() for fast re-renders with different settings.
    */
-  async loadRaf(data: ArrayBuffer): Promise<Uint8Array> {
-    return this.enqueue('default', async () => {
+  async loadRaf(
+    data: ArrayBuffer,
+    options?: ConvertOptions,
+    buildProfile?: (base: Uint8Array) => Uint8Array<ArrayBuffer>,
+  ): Promise<Uint8Array> {
+    const tag: QueueTag = options?.cancellable ? 'load' : 'default'
+    return this.enqueue(tag, async () => {
+      this.rafLoaded = false
+      this.baseProfile = null
+      this.loadedRafId = null
       await this.sendRaf(data)
       this.baseProfile = await this.getProfile()
       this.rafLoaded = true
 
-      await this.setProfile(this.baseProfile as Uint8Array<ArrayBuffer>)
-      await this.triggerConversion()
-      return this.waitForResult()
+      const profile = buildProfile
+        ? buildProfile(this.baseProfile)
+        : (this.baseProfile as Uint8Array<ArrayBuffer>)
+      return this.runConversion(profile, options)
     })
   }
 
   /**
    * Re-convert the already-loaded RAF with new settings.
-   * Enqueued as 'render' — latest-wins: pending renders are cancelled
-   * when a new one arrives, so only the most recent settings get processed.
+   * Preview renders use the 'render' tag (latest-wins); explicit full renders
+   * pass cancellable: false so a queued preview cannot cancel them.
    */
   async reconvert(
     buildProfile: (base: Uint8Array) => Uint8Array<ArrayBuffer>,
+    options?: ConvertOptions,
   ): Promise<Uint8Array> {
-    return this.enqueue('render', async () => {
+    const full = options?.fullResolution ?? false
+    const cancellable = options?.cancellable ?? !full
+    const tag: QueueTag = cancellable ? 'render' : 'default'
+
+    return this.enqueue(tag, async () => {
       if (!this.rafLoaded || !this.baseProfile) {
         throw new Error('No RAF loaded — call loadRaf() first')
       }
 
       const modified = buildProfile(this.baseProfile)
-      await this.setProfile(modified)
-      await this.triggerConversion()
-      return this.waitForResult()
+      return this.runConversion(modified, options)
     })
   }
 }

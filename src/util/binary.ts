@@ -23,8 +23,12 @@ export class PTPReader {
 
   /** PTP string: uint8 numChars (incl. null), then numChars × UCS-2LE */
   str(): string {
+    if (this.remaining < 1) throw new RangeError('PTP string header out of bounds')
     const numChars = this.u8()
     if (numChars === 0) return ''
+    if (numChars * 2 > this.remaining) {
+      throw new RangeError(`PTP string length ${numChars} exceeds remaining ${this.remaining} bytes`)
+    }
     let s = ''
     for (let i = 0; i < numChars; i++) {
       const ch = this.u16()
@@ -35,7 +39,11 @@ export class PTPReader {
 
   /** PTP uint16 array: uint32 count, then count × uint16 */
   u16array(): number[] {
+    if (this.remaining < 4) throw new RangeError('PTP u16array header out of bounds')
     const count = this.u32()
+    if (count * 2 > this.remaining) {
+      throw new RangeError(`PTP u16array count ${count} exceeds remaining ${this.remaining} bytes`)
+    }
     const arr: number[] = []
     for (let i = 0; i < count; i++) arr.push(this.u16())
     return arr
@@ -43,34 +51,14 @@ export class PTPReader {
 
   /** PTP uint32 array: uint32 count, then count × uint32 */
   u32array(): number[] {
+    if (this.remaining < 4) throw new RangeError('PTP u32array header out of bounds')
     const count = this.u32()
+    if (count * 4 > this.remaining) {
+      throw new RangeError(`PTP u32array count ${count} exceeds remaining ${this.remaining} bytes`)
+    }
     const arr: number[] = []
     for (let i = 0; i < count; i++) arr.push(this.u32())
     return arr
-  }
-
-  /** Read a value by PTP data type code */
-  valueByType(dataType: number): number | string {
-    switch (dataType) {
-      case 0x0001: return this.i8()
-      case 0x0002: return this.u8()
-      case 0x0003: return this.i16()
-      case 0x0004: return this.u16()
-      case 0x0005: return this.i32()
-      case 0x0006: return this.u32()
-      case 0xFFFF: return this.str()
-      default:     return this.u32() // best guess for unknown types
-    }
-  }
-
-  /** Size in bytes for a PTP data type */
-  static typeSize(dataType: number): number {
-    switch (dataType) {
-      case 0x0001: case 0x0002: return 1
-      case 0x0003: case 0x0004: return 2
-      case 0x0005: case 0x0006: return 4
-      default: return 4
-    }
   }
 }
 
@@ -103,12 +91,6 @@ export function packU32(value: number): Uint8Array {
   return new Uint8Array(buf)
 }
 
-export function packI32(value: number): Uint8Array {
-  const buf = new ArrayBuffer(4)
-  new DataView(buf).setInt32(0, value, true)
-  return new Uint8Array(buf)
-}
-
 export function unpackU16(data: DataView, offset: number): number {
   return data.getUint16(offset, true)
 }
@@ -129,13 +111,18 @@ export function concat(...buffers: (Uint8Array | ArrayBuffer)[]): Uint8Array<Arr
   return result
 }
 
-/** Pack a PTP string: length byte + UTF-16LE chars + null terminator */
+/** Pack a PTP string: length byte + UTF-16LE code units + null terminator (max 254 units) */
 export function packPTPString(str: string): Uint8Array {
   if (str.length === 0) return new Uint8Array([0])
-  const parts: Uint8Array[] = []
-  parts.push(new Uint8Array([str.length + 1])) // length including null
-  for (const char of str) {
-    parts.push(packU16(char.charCodeAt(0)))
+  let len = Math.min(str.length, 254)
+  // Avoid splitting a UTF-16 surrogate pair when truncating at 254 code units
+  if (len < str.length && len > 0) {
+    const last = str.charCodeAt(len - 1)
+    if (last >= 0xD800 && last <= 0xDBFF) len--
+  }
+  const parts: Uint8Array[] = [new Uint8Array([len + 1])] // length including null
+  for (let i = 0; i < len; i++) {
+    parts.push(packU16(str.charCodeAt(i)))
   }
   parts.push(packU16(0)) // null terminator
   return concat(...parts)

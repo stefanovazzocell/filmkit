@@ -9,6 +9,7 @@ export const PTPOp = {
   GetObjectHandles:   0x1007,
   GetObjectInfo:      0x1008,
   GetObject:          0x1009,
+  GetThumb:           0x100A,
   DeleteObject:       0x100B,
   SendObjectInfo:     0x100C,
   SendObject:         0x100D,
@@ -48,12 +49,18 @@ export const ContainerType = {
 
 /** Fujifilm device property codes */
 export const FujiProp = {
+  BatteryLevel:        0x5001,
   RawConvProfile:      0xD185,
   StartRawConversion:  0xD183,
+  BatteryInfo1:        0xD36A,
+  BatteryInfo2:        0xD36B,
 } as const
 
 /** Known Fuji device property names (for display) */
 export const FujiPropNames: Record<number, string> = {
+  0x5001: 'BatteryLevel',
+  0xD36A: 'BatteryInfo1',
+  0xD36B: 'BatteryInfo2',
   // Camera shooting properties (D001-D0xx)
   0xD001: 'FilmSimulation',
   0xD002: 'FilmSimulationTune',
@@ -142,86 +149,6 @@ export const PTPDataTypeNames: Record<number, string> = {
 
 /** USB identifiers */
 export const FUJI_VENDOR_ID = 0x04CB
-
-export const FUJI_PRODUCT_IDS = [
-  0x02E3, // X-T30
-  0x02E5, // X100V
-  0x02E7, // X-T4
-  0x0305, // X100VI
-]
-
-// ==========================================================================
-// Preset value formatting — human-readable decoding
-// ==========================================================================
-
-import { FilmSimLabels, WBModeLabels } from '../profile/enums.ts'
-
-/**
- * Preset effect encoding (1-indexed, unlike d185 profile format).
- * Confirmed from cross-referencing camera presets with known settings.
- */
-const PresetEffectLabels: Record<number, string> = { 1: 'Off', 2: 'Weak', 3: 'Strong' }
-
-/**
- * Preset grain encoding — flat enum (NOT byte-packed).
- * Confirmed: C1=weak large(4), C4=weak small(2), C7=strong small(3), C2=strong large(5)
- */
-const PresetGrainLabels: Record<number, string> = {
-  1: 'Off', 2: 'Weak Small', 3: 'Strong Small', 4: 'Weak Large', 5: 'Strong Large',
-}
-
-/** Format a ×10-encoded tone value for display: 20 → "+2.0", -5 → "-0.5" */
-function fmtTone(raw: number): string {
-  if (raw === -32768) return '(sentinel 0x8000)' // 0x8000 as int16
-  const v = raw / 10
-  return (v >= 0 ? '+' : '') + v.toFixed(1)
-}
-
-/**
- * Decode a preset property value to a human-readable string.
- * Returns null for properties without a known decoder (raw value shown instead).
- *
- * NOTE: Preset properties (D18E-D1A5) use DIFFERENT encodings from the d185 profile:
- * - Effects: 1=Off, 2=Weak, 3=Strong (not 0/2/3)
- * - DynamicRange: raw percentage 100/200/400 (not enum 1/2/3)
- * - Grain: flat enum 1-5 (not byte-packed strength+size)
- * - WB mode values are uint16 but read as int16 — must mask to 0xFFFF
- */
-export function formatPresetValue(propId: number, value: number | string): string | null {
-  if (typeof value === 'string') return `"${value}"`
-
-  switch (propId) {
-    case 0xD192: return FilmSimLabels[value] ?? `? (${value})`
-
-    // WB: values are uint16 but decodePropValue reads as int16
-    case 0xD199: {
-      const u = value & 0xFFFF
-      return WBModeLabels[u] ?? `? (0x${u.toString(16).toUpperCase()})`
-    }
-
-    case 0xD19C: return value > 0 ? `${value}K` : 'N/A'
-    case 0xD19A: case 0xD19B: return (value >= 0 ? '+' : '') + value
-    case 0xD190: return `DR${value}%`
-
-    // ×10 tone params (confirmed order: H, S, Color, Sharpness, [NR sentinel], Clarity)
-    case 0xD19D: case 0xD19E:
-    case 0xD19F: case 0xD1A0:
-    case 0xD1A1: case 0xD1A2:
-      return fmtTone(value)
-
-    // Effects: 1-indexed (1=Off, 2=Weak, 3=Strong)
-    case 0xD195: return PresetGrainLabels[value] ?? `? (${value})`
-    case 0xD196: return PresetEffectLabels[value] ?? `? (${value})`
-    case 0xD197: return PresetEffectLabels[value] ?? `? (${value})`
-    case 0xD198: return PresetEffectLabels[value] ?? `? (${value})`
-
-    // Constants
-    case 0xD1A3: return value === 1 ? 'On' : value === 0 ? 'Off' : `? (${value})`
-    case 0xD1A4: return value === 1 ? 'sRGB' : value === 2 ? 'AdobeRGB' : `? (${value})`
-
-    default: return null
-  }
-}
 
 /** Human-readable response code name */
 export function respName(code: number): string {
