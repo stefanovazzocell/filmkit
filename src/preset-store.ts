@@ -9,7 +9,13 @@
  */
 
 import type { PresetData, RawProp } from './ptp/session.ts'
-import { createSnapshot, type PresetUIValues, type PresetSnapshot } from './profile/preset-translate.ts'
+import {
+  createSnapshot,
+  sanitizePresetName,
+  sanitizePresetValues,
+  type PresetUIValues,
+  type PresetSnapshot,
+} from './profile/preset-translate.ts'
 
 // ==========================================================================
 // Types
@@ -47,8 +53,8 @@ export interface PresetStore {
   /** Current RAF preset ID, if one is loaded. At most one at a time. */
   rafPresetId: string | null
 
-  /** Raw property bytes from camera scan, keyed by preset ID. For round-tripping unknown fields. */
-  readonly rawSettings: ReadonlyMap<string, RawProp[]>
+  /** Raw property bytes from camera scan, keyed by 0-based slot index. Preserved across copyToSlot. */
+  readonly rawSettings: ReadonlyMap<number, RawProp[]>
 }
 
 // ==========================================================================
@@ -74,11 +80,18 @@ interface LocalStorage {
 
 function loadLocalPresets(): Array<{ name: string; values: PresetUIValues }> {
   try {
+    if (typeof localStorage === 'undefined') return []
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return []
-    const data: LocalStorage = JSON.parse(raw)
-    if (data.version !== 1) return []
+    const data = JSON.parse(raw) as { version?: unknown; presets?: unknown } | null
+    if (!data || data.version !== 1 || !Array.isArray(data.presets)) return []
     return data.presets
+      .filter((p): p is { name: unknown; values: Record<string, unknown> } =>
+        Boolean(p && typeof p === 'object' && 'values' in p && p.values && typeof p.values === 'object'))
+      .map(p => ({
+        name: sanitizePresetName(p.name),
+        values: sanitizePresetValues(p.values),
+      }))
   } catch {
     return []
   }
@@ -89,6 +102,7 @@ function loadLocalPresets(): Array<{ name: string; values: PresetUIValues }> {
  * Merges working copy edits so local preset changes survive page refresh.
  */
 export function saveLocalPresets(store: PresetStore, workingCopies?: ReadonlyMap<string, WorkingPreset>): void {
+  if (typeof localStorage === 'undefined') return
   const localPresets = [...store.presets.values()]
     .filter(p => p.origin === 'local')
     .map(p => {
@@ -96,10 +110,14 @@ export function saveLocalPresets(store: PresetStore, workingCopies?: ReadonlyMap
       return { name: wc?.name ?? p.name, values: { ...(wc?.values ?? p.values) } }
     })
 
-  localStorage.setItem(STORAGE_KEY, JSON.stringify({
-    version: 1,
-    presets: localPresets,
-  } satisfies LocalStorage))
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      version: 1,
+      presets: localPresets,
+    } satisfies LocalStorage))
+  } catch {
+    // Ignore quota / storage-disabled errors
+  }
 }
 
 // ==========================================================================
@@ -110,7 +128,7 @@ export function saveLocalPresets(store: PresetStore, workingCopies?: ReadonlyMap
 export function createStoreFromScan(data: PresetData[]): PresetStore {
   const presets = new Map<string, Preset>()
   const cameraSnapshots = new Map<string, PresetSnapshot>()
-  const rawSettings = new Map<string, RawProp[]>()
+  const rawSettings = new Map<number, RawProp[]>()
   const slotMap: (string | null)[] = []
 
   for (const pd of data) {
@@ -123,7 +141,7 @@ export function createStoreFromScan(data: PresetData[]): PresetStore {
       origin: 'camera',
     })
     cameraSnapshots.set(id, Object.freeze({ name: pd.name, values: snap.values }))
-    rawSettings.set(id, pd.settings)
+    rawSettings.set(pd.slot - 1, pd.settings)
     slotMap[pd.slot - 1] = id
   }
 
@@ -249,20 +267,27 @@ function contentKey(name: string, values: Readonly<PresetUIValues>): string {
   return name + '\0' + JSON.stringify(values, Object.keys(values).sort())
 }
 
-/** Get the set of local preset names. */
-export function getLocalNames(store: PresetStore): Set<string> {
+/** Get the set of local preset names (reflecting working-copy renames). */
+export function getLocalNames(store: PresetStore, workingCopies?: ReadonlyMap<string, WorkingPreset>): Set<string> {
   const names = new Set<string>()
   for (const p of store.presets.values()) {
-    if (p.origin === 'local') names.add(p.name)
+    if (p.origin === 'local') names.add(workingCopies?.get(p.id)?.name ?? p.name)
   }
   return names
 }
 
 /** Check if a local preset with identical name + values already exists. */
-export function hasLocalDuplicate(store: PresetStore, name: string, values: Readonly<PresetUIValues>): boolean {
+export function hasLocalDuplicate(
+  store: PresetStore,
+  name: string,
+  values: Readonly<PresetUIValues>,
+  workingCopies?: ReadonlyMap<string, WorkingPreset>,
+): boolean {
   const key = contentKey(name, values)
   for (const p of store.presets.values()) {
-    if (p.origin === 'local' && contentKey(p.name, p.values) === key) return true
+    if (p.origin !== 'local') continue
+    const wc = workingCopies?.get(p.id)
+    if (contentKey(wc?.name ?? p.name, wc?.values ?? p.values) === key) return true
   }
   return false
 }
@@ -282,18 +307,26 @@ export function swapSlots(store: PresetStore, a: number, b: number): void {
  * Copy a preset into the local section. Returns the new preset's ID,
  * or null if an identical local preset already exists (dedup).
  */
-export function copyToLocal(store: PresetStore, sourceId: string): string | null {
+export function copyToLocal(
+  store: PresetStore,
+  sourceId: string,
+  workingCopies?: ReadonlyMap<string, WorkingPreset>,
+): string | null {
   const source = store.presets.get(sourceId)
   if (!source) return null
 
+  const wc = workingCopies?.get(sourceId)
+  const name = wc?.name ?? source.name
+  const values = Object.freeze({ ...(wc?.values ?? source.values) })
+
   // Dedup: skip if an identical local preset already exists
-  if (hasLocalDuplicate(store, source.name, source.values)) return null
+  if (hasLocalDuplicate(store, name, values, workingCopies)) return null
 
   const id = genId('l')
   ;(store.presets as Map<string, Preset>).set(id, {
     id,
-    name: source.name,
-    values: source.values,
+    name,
+    values,
     origin: 'local',
   })
   return id
@@ -304,22 +337,34 @@ export function copyToLocal(store: PresetStore, sourceId: string): string | null
  * The displaced preset (if any) is saved to local if no duplicate exists,
  * otherwise it's quietly removed from the store.
  */
-export function copyToSlot(store: PresetStore, sourceId: string, slotIndex: number): string | null {
+export function copyToSlot(
+  store: PresetStore,
+  sourceId: string,
+  slotIndex: number,
+  workingCopies?: ReadonlyMap<string, WorkingPreset>,
+): string | null {
   const source = store.presets.get(sourceId)
   if (!source) return null
+
+  const srcWc = workingCopies?.get(sourceId)
+  const srcName = srcWc?.name ?? source.name
+  const srcValues = Object.freeze({ ...(srcWc?.values ?? source.values) })
 
   // Save displaced preset to local (with dedup)
   const displacedId = store.slotMap[slotIndex]
   if (displacedId) {
     const displaced = store.presets.get(displacedId)
     if (displaced) {
-      if (!hasLocalDuplicate(store, displaced.name, displaced.values)) {
+      const dispWc = workingCopies?.get(displacedId)
+      const dispName = dispWc?.name ?? displaced.name
+      const dispValues = Object.freeze({ ...(dispWc?.values ?? displaced.values) })
+      if (!hasLocalDuplicate(store, dispName, dispValues, workingCopies)) {
         // Copy displaced to local
         const localId = genId('l')
         ;(store.presets as Map<string, Preset>).set(localId, {
           id: localId,
-          name: displaced.name,
-          values: displaced.values,
+          name: dispName,
+          values: dispValues,
           origin: 'local',
         })
       }
@@ -331,8 +376,8 @@ export function copyToSlot(store: PresetStore, sourceId: string, slotIndex: numb
   const id = genId('c')
   ;(store.presets as Map<string, Preset>).set(id, {
     id,
-    name: source.name,
-    values: source.values,
+    name: srcName,
+    values: srcValues,
     origin: 'camera',
   })
   store.slotMap[slotIndex] = id
@@ -414,9 +459,11 @@ export function setRafPreset(
   store: PresetStore,
   name: string,
   values: PresetUIValues,
+  workingCopies?: Map<string, WorkingPreset>,
 ): { id: string; matched: boolean } {
-  // Remove previous RAF preset
+  // Remove previous RAF preset (and any orphaned working copy)
   if (store.rafPresetId) {
+    workingCopies?.delete(store.rafPresetId)
     ;(store.presets as Map<string, Preset>).delete(store.rafPresetId)
     store.rafPresetId = null
   }

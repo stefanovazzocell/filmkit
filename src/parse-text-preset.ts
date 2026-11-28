@@ -11,6 +11,8 @@ import {
   FilmSim, FilmSimLabels,
   WBMode, WBModeLabels,
   GrainStrength, GrainSize,
+  nearestKelvinPreset,
+  snapExposureBias,
 } from './profile/enums.ts'
 import type { PresetUIValues } from './profile/preset-translate.ts'
 
@@ -59,7 +61,6 @@ const SIM_ALIASES: [string, number][] = [
   // PRO Neg
   ['pronegativehi', FilmSim.ProNegHi],
   ['pronegativestd', FilmSim.ProNegStd],
-  ['pronegativestd', FilmSim.ProNegStd],
   // Monochrome filter variants
   ['monochromeyellowfilter', FilmSim.MonochromeYe],
   ['monochromeredfilter', FilmSim.MonochromeR],
@@ -95,6 +96,8 @@ for (const [val, label] of Object.entries(WBModeLabels)) {
 // Common aliases
 const WB_ALIASES: [string, number][] = [
   ['auto', WBMode.Auto],
+  ['autoambiencepriority', WBMode.AmbiencePriority],
+  ['autowhitepriority', WBMode.AutoWhitePriority],
   ['daylight', WBMode.Daylight],
   ['sunny', WBMode.Daylight],
   ['cloudy', WBMode.Shade],
@@ -126,26 +129,28 @@ function parseWhiteBalanceValue(value: string): Partial<PresetUIValues> | null {
   const kMatch = value.match(/(\d{3,5})\s*K\b/i)
   if (kMatch) {
     result.whiteBalance = WBMode.ColorTemp
-    result.wbColorTemp = Number(kMatch[1])
+    result.wbColorTemp = nearestKelvinPreset(Number(kMatch[1]))
+    matched = true
+  }
+
+  // Check for shifts: "+8 Red & -8 Blue" or "0 Red & 0 Blue"
+  const shiftRe = /([+-]?\d+)\s*Red\s*[&,]\s*([+-]?\d+)\s*Blue/i
+  const shiftMatch = value.match(shiftRe)
+  if (shiftMatch) {
+    result.wbShiftR = Number(shiftMatch[1])
+    result.wbShiftB = Number(shiftMatch[2])
     matched = true
   }
 
   // Check for WB mode name (only if no temp set it to ColorTemp)
   if (result.whiteBalance === undefined) {
-    const modePart = value.split(/[,]/)[0].trim()
+    // Strip comma suffix AND inline shift suffix (e.g. "Daylight +2 Red & -4 Blue")
+    const modePart = value.replace(shiftRe, '').split(/[,]/)[0].trim()
     const mode = WB_LOOKUP.get(norm(modePart))
     if (mode !== undefined) {
       result.whiteBalance = mode
       matched = true
     }
-  }
-
-  // Check for shifts: "+8 Red & -8 Blue" or "0 Red & 0 Blue"
-  const shiftMatch = value.match(/([+-]?\d+)\s*Red\s*[&,]\s*([+-]?\d+)\s*Blue/i)
-  if (shiftMatch) {
-    result.wbShiftR = Number(shiftMatch[1])
-    result.wbShiftB = Number(shiftMatch[2])
-    matched = true
   }
 
   return matched ? result : null
@@ -187,27 +192,32 @@ function effectParser(field: keyof PresetUIValues): ValueParser {
 
 function parseDRangePriorityValue(value: string): Partial<PresetUIValues> | null {
   const v = value.toLowerCase().trim()
-  if (v === 'off') return { dRangePriority: 0 }
-  if (v === 'auto') return { dRangePriority: 1 }
-  if (v === 'weak') return { dRangePriority: 2 }
-  if (v === 'strong') return { dRangePriority: 3 }
+  if (v === 'off' || v === 'auto') return { dRangePriority: 0 }
+  if (v === 'weak' || v === 'p1') return { dRangePriority: 1 }
+  if (v === 'strong' || v === 'p2') return { dRangePriority: 2 }
   return null
 }
 
-/** Parse a numeric value (integer or decimal, with optional leading +) */
+/** Parse a strict numeric value (rejects non-numeric suffixes like "35mm lens" in Pass 2). */
 function numericParser(field: keyof PresetUIValues): ValueParser {
   return (value: string) => {
-    const n = parseFloat(value.trim())
+    const s = value.trim()
+    if (!/^[+-]?\d+(?:\.\d+)?$/.test(s)) return null
+    const n = Number(s)
     return isFinite(n) ? { [field]: n } : null
   }
 }
 
-/** Parse a fraction like "+2/3" or "-1/3", or a plain number */
+/** Parse a fraction like "+2/3" or "-1/3", or a strict plain number */
 function parseFraction(s: string): number | null {
   s = s.trim()
   const m = s.match(/^([+-]?\d+)\s*\/\s*(\d+)$/)
-  if (m) return Number(m[1]) / Number(m[2])
-  const n = parseFloat(s)
+  if (m) {
+    const den = Number(m[2])
+    return den === 0 ? null : Number(m[1]) / den
+  }
+  if (!/^[+-]?\d+(?:\.\d+)?$/.test(s)) return null
+  const n = Number(s)
   return isFinite(n) ? n : null
 }
 
@@ -220,7 +230,7 @@ function parseExposureValue(value: string): Partial<PresetUIValues> | null {
   const parts = v.split(/\s+to\s+/i)
   const target = parts[parts.length - 1].trim()
   const n = parseFraction(target)
-  return n !== null ? { exposure: n } : null
+  return n !== null ? { exposure: snapExposureBias(Math.round(n * 1000)) / 1000 } : null
 }
 
 // ── Label Patterns (Pass 1) ────────────────────────────────

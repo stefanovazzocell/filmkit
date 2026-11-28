@@ -33,7 +33,8 @@
  *   [23] reserved           u8  (0, for future use)
  */
 
-import type { PresetUIValues } from './profile/preset-translate.ts'
+import { sanitizePresetName, sanitizePresetValues, type PresetUIValues } from './profile/preset-translate.ts'
+import { nearestKelvinPreset, snapExposureBias } from './profile/enums.ts'
 
 const V1_SIZE = 24
 
@@ -78,8 +79,8 @@ function encodeV1(values: Readonly<PresetUIValues>): Uint8Array {
   b[10] = (values.wbShiftB + 128) & 0xFF
   b[11] = (values.wbColorTemp >> 8) & 0xFF
   b[12] = values.wbColorTemp & 0xFF
-  b[13] = Math.round(values.highlightTone * 2 + 4)
-  b[14] = Math.round(values.shadowTone * 2 + 4)
+  b[13] = Math.round(values.highlightTone * 2 + 4) & 0xFF
+  b[14] = Math.round(values.shadowTone * 2 + 4) & 0xFF
   b[15] = (values.color + 128) & 0xFF
   b[16] = (values.sharpness + 128) & 0xFF
   b[17] = (values.noiseReduction + 128) & 0xFF
@@ -93,6 +94,8 @@ function encodeV1(values: Readonly<PresetUIValues>): Uint8Array {
 }
 
 function decodeV1(b: Uint8Array): PresetUIValues {
+  // Sign-extend int8 for tones so -2..+4 (0..12) stays v1-compatible and -4..-2.5 (252..255) decode properly
+  const s8 = (v: number) => (v > 127 ? v - 256 : v)
   return {
     filmSimulation: b[0],
     dynamicRange: b[1],
@@ -103,14 +106,14 @@ function decodeV1(b: Uint8Array): PresetUIValues {
     whiteBalance: (b[7] << 8) | b[8],
     wbShiftR: b[9] - 128,
     wbShiftB: b[10] - 128,
-    wbColorTemp: (b[11] << 8) | b[12],
-    highlightTone: (b[13] - 4) / 2,
-    shadowTone: (b[14] - 4) / 2,
+    wbColorTemp: nearestKelvinPreset((b[11] << 8) | b[12]),
+    highlightTone: (s8(b[13]) - 4) / 2,
+    shadowTone: (s8(b[14]) - 4) / 2,
     color: b[15] - 128,
     sharpness: b[16] - 128,
     noiseReduction: b[17] - 128,
     clarity: b[18] - 128,
-    exposure: (b[19] - 30) / 10,
+    exposure: snapExposureBias(Math.round(((b[19] - 30) / 10) * 1000)) / 1000,
     dRangePriority: b[20],
     monoWC: b[21] - 128,
     monoMG: b[22] - 128,
@@ -135,12 +138,41 @@ export function decodePresetUrl(encoded: string): { name: string, values: Preset
   if (version !== '1') return null
 
   try {
-    const name = base64urlToStr(parts[1])
+    const name = sanitizePresetName(base64urlToStr(parts[1]))
     const bytes = fromBase64url(parts[2])
     if (bytes.length < V1_SIZE) return null
-    const values = decodeV1(bytes)
+    const values = sanitizePresetValues(decodeV1(bytes))
     return { name, values }
   } catch {
     return null
   }
+}
+
+/** Build the canonical shareable URL hash (`#recipe=<encoded>`). */
+export function buildRecipeShareHash(name: string, values: Readonly<PresetUIValues>): string {
+  return `#recipe=${encodePresetUrl(name, values)}`
+}
+
+/**
+ * Parse standardized `#key=value&key2=value2` URL hash parameters (in any order).
+ * Hash fragments are never sent to the server.
+ */
+export function parseHashParams(hash: string): URLSearchParams {
+  const raw = hash.startsWith('#') ? hash.slice(1) : hash
+  return new URLSearchParams(raw)
+}
+
+/**
+ * Parse `#recipe=<encoded>` (with optional `&`-separated params in any order),
+ * plus backward-compatible `#preset=<encoded>` and `#recipe.<encoded>` hashes.
+ */
+export function parseRecipeUrlHash(hash: string): { name: string; values: PresetUIValues } | null {
+  if (!hash || hash === '#') return null
+  if (hash.startsWith('#recipe.')) {
+    return decodePresetUrl(hash.slice('#recipe.'.length))
+  }
+  const params = parseHashParams(hash)
+  const encoded = params.get('recipe') ?? params.get('preset')
+  if (!encoded) return null
+  return decodePresetUrl(encoded)
 }
