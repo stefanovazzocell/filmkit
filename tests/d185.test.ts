@@ -107,6 +107,30 @@ describe('d185 capture-DR guard & D-Range Priority clamping', () => {
     assert.equal(getCapturedMaxDR(makeBaseProfile('FA179502', 400, 0)), 400)
     assert.equal(getCapturedMaxDR(makeBaseProfile('FA179502', 100, DRangePriority.Weak)), 200)
     assert.equal(getCapturedMaxDR(makeBaseProfile('FA179502', 100, DRangePriority.Strong)), 400)
+    assert.equal(getCapturedMaxDR(makeBaseProfile('FA179502', 100, DRangePriority.Plus)), 800)
+  })
+
+  it('supports symmetric HDR800+ (Plus) editing on HDR800+ RAFs while clamping on non-HDR RAFs', () => {
+    const hdrRaf = makeBaseProfile('FA179502', 100, DRangePriority.Plus)
+    // Preserves Plus (3) both implicitly and explicitly, zeroing highlight/shadow tones
+    const explicit = patchProfile(hdrRaf, {
+      wideDRange: DRangePriority.Plus,
+      highlightTone: 2,
+      shadowTone: -2,
+    })
+    assert.equal(readD185Param(explicit, D185Idx.WideDRange), DRangePriority.Plus)
+    assert.equal(readD185Param(explicit, D185Idx.HighlightTone), 0)
+    assert.equal(readD185Param(explicit, D185Idx.ShadowTone), 0)
+
+    // Allows stepping down to Strong or Off on an HDR RAF
+    const steppedOff = patchProfile(hdrRaf, { wideDRange: DRangePriority.Off, highlightTone: 1.5 })
+    assert.equal(readD185Param(steppedOff, D185Idx.WideDRange), DRangePriority.Off)
+    assert.equal(readD185Param(steppedOff, D185Idx.HighlightTone), 15)
+
+    // Clamps Plus (3) down to Strong (2) on a non-HDR DR400 RAF
+    const dr400 = makeBaseProfile('FA179502', 400, 0)
+    const clamped = patchProfile(dr400, { wideDRange: DRangePriority.Plus })
+    assert.equal(readD185Param(clamped, D185Idx.WideDRange), DRangePriority.Strong)
   })
 
   it('prevents DR200/DR400 and DR-P Weak/Strong on DR100 RAFs and preserves tones post-clamp', () => {

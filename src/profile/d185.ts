@@ -137,16 +137,17 @@ export function readD185Param(profile: Uint8Array, idx: number): number {
 }
 
 /**
- * Maximum Dynamic Range (100, 200, or 400) supported by a captured RAF.
+ * Maximum Dynamic Range (100, 200, 400, or 800 for HDR800+) supported by a captured RAF.
  *
  * Fujifilm Dynamic Range expansion is baked into sensor exposure at capture time
- * (DR200 = -1 EV, DR400 = -2 EV). Selecting a higher DR or D-Range Priority than
- * captured in the RAW causes highlight/color corruption in the camera's ISP.
+ * (DR200 = -1 EV, DR400 = -2 EV, HDR800+ = multi-frame composite). Selecting a higher
+ * DR or D-Range Priority than captured in the RAW causes highlight/color corruption.
  */
 export function getCapturedMaxDR(baseProfile: Uint8Array): number {
   const baseDR = readD185Param(baseProfile, D185Idx.DynamicRange)
   const baseWideDR = readD185Param(baseProfile, D185Idx.WideDRange)
-  const wideDRImplied = baseWideDR === DRangePriority.Strong ? 400
+  const wideDRImplied = baseWideDR === DRangePriority.Plus ? 800
+    : baseWideDR === DRangePriority.Strong ? 400
     : baseWideDR === DRangePriority.Weak ? 200 : 100
   return Math.max(baseDR || 100, wideDRImplied)
 }
@@ -183,11 +184,11 @@ export function patchProfile(
   const baseDR = readD185Param(baseProfile, D185Idx.DynamicRange)
   const baseWideDR = readD185Param(baseProfile, D185Idx.WideDRange)
   const maxDR = getCapturedMaxDR(baseProfile)
-  const maxWideDR = maxDR >= 400 ? DRangePriority.Strong
+  const maxWideDR = maxDR >= 800 ? DRangePriority.Plus
+    : maxDR >= 400 ? DRangePriority.Strong
     : maxDR >= 200 ? DRangePriority.Weak : DRangePriority.Off
-  // Preserve HDR800+ (3) if baseProfile is already HDR and wideDRange wasn't explicitly changed
   const effectiveWideDR = changes.wideDRange === undefined
-    ? (baseWideDR === 3 ? 3 : Math.max(0, Math.min(baseWideDR, maxWideDR)))
+    ? Math.max(0, Math.min(baseWideDR, maxWideDR))
     : Math.max(0, Math.min(changes.wideDRange, maxWideDR))
   const hasWideDR = effectiveWideDR !== DRangePriority.Off
 

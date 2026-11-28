@@ -97,7 +97,7 @@ const NUMERIC_RANGES: Array<[keyof PresetUIValues, number, number, 'trunc' | 'ro
   ['smoothSkin',        0,   2,  'trunc'],
   ['colorChrome',       0,   2,  'trunc'],
   ['colorChromeFxBlue', 0,   2,  'trunc'],
-  ['dRangePriority',    0,   2,  'trunc'],
+  ['dRangePriority',    0,   3,  'trunc'],
   ['wbShiftR',         -9,   9,  'round'],
   ['wbShiftB',         -9,   9,  'round'],
   ['highlightTone',    -4,   4,  'half'],

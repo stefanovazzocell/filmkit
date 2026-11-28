@@ -1414,6 +1414,7 @@ populateSelect(filmSimSelect, FilmSimLabels)
 populateSelect(wbModeSelect, WBModeLabels)
 populateSelect(dynRangeSelect, DynRangeLabels)
 populateSelect(dRangePriSelect, DRangePriorityLabels)
+updateDRConstraints()
 populateSelect(grainStrengthSelect, GrainStrengthLabels)
 populateSelect(grainSizeSelect, GrainSizeLabels)
 populateSelect(colorChromeSelect, ColorChromeLabels)
@@ -2470,6 +2471,14 @@ function updateDRConstraints() {
     const blocked = maxDR !== null && maxDR < reqDR
     opt.disabled = blocked
     opt.textContent = blocked ? `${labels[optVal]} (Requires ${reqLabel} RAW)` : labels[optVal]
+  }
+
+  // Plus (HDR800+) is only valid on multi-frame HDR800+ RAFs (hidden on regular RAFs & camera slots)
+  const plusOpt = Array.from(dRangePriSelect.options).find(o => parseInt(o.value) === DRangePriority.Plus)
+  if (plusOpt) {
+    const supportsHdr = !isCameraPreset && maxDR !== null && maxDR >= 800
+    plusOpt.hidden = !supportsHdr
+    plusOpt.disabled = !supportsHdr
   }
 }
 

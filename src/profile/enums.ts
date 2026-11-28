@@ -229,14 +229,15 @@ export const ColorChromeFxBlueLabels: Record<number, string> = {
 
 /**
  * D Range Priority (WideDRange) values in d185 (confirmed from libfuji fp.h / data.c).
- * Note: value 3 is HDR800+ (only valid for HDR RAFs), not "Strong".
+ * Value 3 (Plus / HDR800+) is only valid for multi-frame HDR800+ RAFs.
  */
-export const DRangePriority = { Off: 0, Weak: 1, Strong: 2 } as const
+export const DRangePriority = { Off: 0, Weak: 1, Strong: 2, Plus: 3 } as const
 
 export const DRangePriorityLabels: Record<number, string> = {
   [DRangePriority.Off]:    'Off',
   [DRangePriority.Weak]:   'Weak',
   [DRangePriority.Strong]: 'Strong',
+  [DRangePriority.Plus]:   'Plus (HDR800+)',
 }
 
 // ==========================================================================

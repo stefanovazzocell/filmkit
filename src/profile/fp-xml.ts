@@ -252,6 +252,7 @@ export function parseFpXml(xml: string, fallbackName = 'Imported FP'): FpXmlPres
     if (w === '0' || w === 'OFF') partial.dRangePriority = DRangePriority.Off
     else if (w === 'P1' || w === '1' || w === 'WEAK') partial.dRangePriority = DRangePriority.Weak
     else if (w === 'P2' || w === '2' || w === 'STRONG') partial.dRangePriority = DRangePriority.Strong
+    else if (w === 'P3' || w === '3' || w === 'PLUS' || w === 'HDR') partial.dRangePriority = DRangePriority.Plus
   }
 
   if (tags.GrainEffect) {
@@ -339,7 +340,8 @@ export function serializeFp1Xml(
   const safeLabel = escapeXml(sanitizePresetName(name))
   const safeIop = escapeXml(iopCode || 'FA179502')
   const dr = values.dynamicRange === 3 ? '400' : values.dynamicRange === 2 ? '200' : '100'
-  const wdr = values.dRangePriority === DRangePriority.Strong ? 'P2'
+  const wdr = values.dRangePriority === DRangePriority.Plus ? 'P3'
+    : values.dRangePriority === DRangePriority.Strong ? 'P2'
     : values.dRangePriority === DRangePriority.Weak ? 'P1' : '0'
   const filmSim = FILM_SIM_TO_XML[values.filmSimulation] ?? 'Provia'
 
