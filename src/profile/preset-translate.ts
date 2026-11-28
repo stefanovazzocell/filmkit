@@ -10,7 +10,23 @@
  */
 
 import type { RawProp } from '../ptp/session.ts'
-import { GrainEffect, MONOCHROME_SIMS, WBMode } from './enums.ts'
+import {
+  DR_MAP,
+  FilmSimLabels,
+  GRAIN_MAP,
+  MONOCHROME_TONE_SIMS,
+  NO_COLOR_SIMS,
+  NR_DECODE,
+  NR_ENCODE,
+  UI_DR_TO_PRESET,
+  UI_GRAIN_TO_PRESET,
+  WBMode,
+  WBModeLabels,
+  WBShootCond,
+  nearestKelvinPreset,
+  snapExposureBias,
+} from './enums.ts'
+export { NR_ENCODE, UI_DR_TO_PRESET, UI_GRAIN_TO_PRESET } from './enums.ts'
 
 /** UI-ready values extracted from a camera preset */
 export interface PresetUIValues {
@@ -55,7 +71,7 @@ export const PRESET_DEFAULTS: Readonly<PresetUIValues> = {
   whiteBalance: 0,
   wbShiftR: 0,
   wbShiftB: 0,
-  wbColorTemp: 6500,
+  wbColorTemp: 6300,
   highlightTone: 0,
   shadowTone: 0,
   color: 0,
@@ -68,16 +84,72 @@ export const PRESET_DEFAULTS: Readonly<PresetUIValues> = {
   monoMG: 0,
 }
 
-/** Preset DR percentage → d185 enum */
-const DR_MAP: Record<number, number> = { 100: 1, 200: 2, 400: 3 }
+const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v))
 
-/** Preset grain flat enum → UI GrainEffect combined value */
-const GRAIN_MAP: Record<number, number> = {
-  1: GrainEffect.Off,
-  2: GrainEffect.WeakSmall,
-  3: GrainEffect.StrongSmall,
-  4: GrainEffect.WeakLarge,
-  5: GrainEffect.StrongLarge,
+/** Sanitize and cap a preset name (max 64 chars). */
+export function sanitizePresetName(raw: unknown, fallback = 'Untitled'): string {
+  const s = typeof raw === 'string' ? raw.trim().slice(0, 64) : ''
+  return s || fallback.trim().slice(0, 64) || 'Untitled'
+}
+
+const NUMERIC_RANGES: Array<[keyof PresetUIValues, number, number, 'trunc' | 'round' | 'half']> = [
+  ['dynamicRange',      0,   3,  'trunc'],
+  ['smoothSkin',        0,   2,  'trunc'],
+  ['colorChrome',       0,   2,  'trunc'],
+  ['colorChromeFxBlue', 0,   2,  'trunc'],
+  ['dRangePriority',    0,   2,  'trunc'],
+  ['wbShiftR',         -9,   9,  'round'],
+  ['wbShiftB',         -9,   9,  'round'],
+  ['highlightTone',    -4,   4,  'half'],
+  ['shadowTone',       -4,   4,  'half'],
+  ['color',            -4,   4,  'round'],
+  ['sharpness',        -4,   4,  'round'],
+  ['noiseReduction',   -4,   4,  'round'],
+  ['clarity',          -5,   5,  'round'],
+  ['monoWC',          -18,  18,  'round'],
+  ['monoMG',          -18,  18,  'round'],
+]
+
+/** Merge untrusted/partial preset values over PRESET_DEFAULTS and clamp/validate every field. */
+export function sanitizePresetValues(raw: Record<string, unknown> | Partial<PresetUIValues> | null | undefined): PresetUIValues {
+  const v: PresetUIValues = { ...PRESET_DEFAULTS }
+  if (!raw || typeof raw !== 'object') return v
+  const src = raw as Record<string, unknown>
+  const num = (key: keyof PresetUIValues): number | null => {
+    const val = src[key]
+    return typeof val === 'number' && Number.isFinite(val) ? val : null
+  }
+
+  for (const [key, min, max, mode] of NUMERIC_RANGES) {
+    const val = num(key)
+    if (val === null) continue
+    const rounded = mode === 'trunc' ? Math.trunc(val)
+      : mode === 'half' ? Math.round(val * 2) / 2
+      : Math.round(val)
+    v[key] = clamp(rounded, min, max)
+  }
+
+  const filmSim = num('filmSimulation')
+  if (filmSim !== null) {
+    const t = Math.trunc(filmSim)
+    if (t === 0 || t in FilmSimLabels) v.filmSimulation = t
+  }
+  const wb = num('whiteBalance')
+  if (wb !== null) {
+    const t = Math.trunc(wb)
+    if (t in WBModeLabels) v.whiteBalance = t
+  }
+  const grain = num('grainEffect')
+  if (grain !== null) {
+    const t = Math.trunc(grain)
+    if (t in UI_GRAIN_TO_PRESET) v.grainEffect = t
+  }
+  const ct = num('wbColorTemp')
+  if (ct !== null && ct > 0) v.wbColorTemp = nearestKelvinPreset(ct)
+  const exp = num('exposure')
+  if (exp !== null) v.exposure = snapExposureBias(Math.round(clamp(exp, -3, 3) * 1000)) / 1000
+
+  return v
 }
 
 /** Get a property value by ID from a settings array, or null */
@@ -93,17 +165,6 @@ function decodeTone(raw: number): number {
   return raw / 10
 }
 
-/** Decode Fuji proprietary HighIsoNR encoding → -4..+4 integer. */
-const NR_DECODE: Record<number, number> = {
-  0x8000: -4, 0x7000: -3, 0x4000: -2, 0x3000: -1,
-  0x2000: 0, 0x1000: 1, 0x0000: 2, 0x6000: 3, 0x5000: 4,
-}
-
-/** Encode UI NR value (-4..+4) → Fuji proprietary HighIsoNR encoding. */
-export const NR_ENCODE: Record<number, number> = {
-  [-4]: 0x8000, [-3]: 0x7000, [-2]: 0x4000, [-1]: 0x3000,
-  [0]:  0x2000, [1]:  0x1000, [2]:  0x0000, [3]:  0x6000, [4]: 0x5000,
-}
 function decodeNR(raw: number): number {
   // raw comes as int16 from decodePropValue: 0x8000 → -32768, 0x7000 → 28672, etc.
   const u16 = raw & 0xFFFF
@@ -133,8 +194,8 @@ export function translatePresetToUI(settings: RawProp[]): PresetUIValues {
   const ccBlue = prop(settings, 0xD197)
   if (ccBlue !== null) v.colorChromeFxBlue = Math.max(0, ccBlue - 1)
 
-  // D193/D194: Monochromatic WC/MG — ×10 encoding, only for B&W film sims
-  if (MONOCHROME_SIMS.has(v.filmSimulation)) {
+  // D193/D194: Monochromatic WC/MG — ×10 encoding, only for tunable B&W film sims (excludes Sepia)
+  if (MONOCHROME_TONE_SIMS.has(v.filmSimulation)) {
     const monoWC = prop(settings, 0xD193)
     if (monoWC !== null) v.monoWC = monoWC / 10
 
@@ -153,7 +214,7 @@ export function translatePresetToUI(settings: RawProp[]): PresetUIValues {
   if (wbB !== null) v.wbShiftB = wbB
 
   const ct = prop(settings, 0xD19C)
-  if (ct !== null && ct > 0) v.wbColorTemp = ct
+  if (ct !== null && ct > 0) v.wbColorTemp = nearestKelvinPreset(ct)
 
   // ×10 tone params → integer (0x8000 sentinel = use default)
   const ht = prop(settings, 0xD19D)
@@ -188,77 +249,65 @@ export function createSnapshot(name: string, settings: RawProp[]): PresetSnapsho
 // ==========================================================================
 
 import { packU16, packI16 } from '../util/binary.ts'
+import { D185Idx, readD185Param } from './d185.ts'
 
 /**
- * Extract PresetUIValues from the camera's native d185 base profile.
+ * Extract PresetUIValues from the camera's d185 base profile.
  *
- * IMPORTANT: The camera's returned 625-byte profile uses a DIFFERENT field layout
- * and encoding from the rawji 632-byte write format. The camera profile uses the
- * same encoding as preset properties (1-indexed effects, flat grain enum, raw DR%).
- *
- * Field mapping confirmed via X100VI test images (C1-C7 presets, 2026-03):
- *   [6]  DynamicRange%     [8]  FilmSimulation   [9]  GrainEffect (flat enum)
- *   [10] ColorChrome (1-idx) [11] SmoothSkin (1-idx) [13] WBShiftR [14] WBShiftB
- *   [15] WBColorTemp(K)    [16] HighlightTone×10 [17] ShadowTone×10
- *   [18] Color×10 (sentinel) [19] Sharpness×10   [25] CCFxBlue (1-idx) [27] Clarity×10
- *
- * Sentinel fields (always 0 or 0x8000 — camera uses EXIF values instead):
- *   [12] WB mode, [18] Color, [20] NoiseReduction (0x8000)
+ * Reads parameters starting at fixed offset 0x201 using D185Idx.
+ * Truncated profiles returned by cameras safely default missing slots to 0.
  */
 export function cameraProfileToUIValues(profileData: Uint8Array): PresetUIValues {
-  const view = new DataView(profileData.buffer, profileData.byteOffset, profileData.byteLength)
-  const numParams = view.getUint16(0, true)
-  const offset = profileData.length - numParams * 4
-
-  const p = (idx: number) => view.getInt32(offset + idx * 4, true)
+  const p = (idx: number) => readD185Param(profileData, idx)
 
   // DR: raw percentage → enum (same as preset encoding)
-  const drRaw = p(6)
+  const drRaw = p(D185Idx.DynamicRange)
 
   // Effects: 1-indexed → 0-indexed (same as preset encoding)
-  const cc = p(10)
-  const skin = p(11)
-  const ccBlue = p(25)
+  const filmSim = p(D185Idx.FilmSimulation)
+  const isMonoTone = MONOCHROME_TONE_SIMS.has(filmSim)
+  const cc = p(D185Idx.ColorChrome)
+  const skin = p(D185Idx.SmoothSkin)
+  const ccBlue = p(D185Idx.CCFxBlue)
+  const wbShootCond = p(D185Idx.WBShootCond)
+  const wbRaw = p(D185Idx.WhiteBalance) & 0xFFFF
+  const wbMode = wbShootCond === WBShootCond.Off && wbRaw in WBModeLabels
+    ? wbRaw
+    : WBMode.AsShot
+  const wbTempRaw = p(D185Idx.WBColorTemp)
+
+  const decodeMonoShift = (raw: number): number => {
+    const v = decodeTone(raw)
+    return Math.abs(v) <= 18 ? v : 0
+  }
 
   return {
-    filmSimulation:   p(8),
-    dynamicRange:     DR_MAP[drRaw] ?? 0,
-    grainEffect:      GRAIN_MAP[p(9)] ?? 0,
-    smoothSkin:       Math.max(0, skin - 1),
-    colorChrome:      Math.max(0, cc - 1),
+    filmSimulation:    filmSim,
+    dynamicRange:      DR_MAP[drRaw] ?? 0,
+    grainEffect:       GRAIN_MAP[p(D185Idx.GrainEffect)] ?? 0,
+    smoothSkin:        Math.max(0, skin - 1),
+    colorChrome:       Math.max(0, cc - 1),
     colorChromeFxBlue: Math.max(0, ccBlue - 1),
-    whiteBalance:     0,  // sentinel in camera profile — can't extract
-    wbShiftR:         p(13),
-    wbShiftB:         p(14),
-    wbColorTemp:      p(15) || 6500,
-    highlightTone:    decodeTone(p(16)),
-    shadowTone:       decodeTone(p(17)),
-    color:            decodeTone(p(18)), // often sentinel (0)
-    sharpness:        decodeTone(p(19)),
-    noiseReduction:   decodeNR(p(20)),
-    clarity:          decodeTone(p(27)),
-    exposure:         p(4) / 1000,
-    dRangePriority:   p(7),
-    monoWC:           0, // not in d185 profile (only in preset properties)
-    monoMG:           0,
+    whiteBalance:      wbMode,
+    wbShiftR:          p(D185Idx.WBShiftR),
+    wbShiftB:          p(D185Idx.WBShiftB),
+    wbColorTemp:       wbTempRaw > 0 ? nearestKelvinPreset(wbTempRaw) : 6300,
+    highlightTone:     decodeTone(p(D185Idx.HighlightTone)),
+    shadowTone:        decodeTone(p(D185Idx.ShadowTone)),
+    color:             decodeTone(p(D185Idx.Color)),
+    sharpness:         decodeTone(p(D185Idx.Sharpness)),
+    noiseReduction:    decodeNR(p(D185Idx.NoiseReduction)),
+    clarity:           decodeTone(p(D185Idx.Clarity)),
+    exposure:          snapExposureBias(p(D185Idx.ExposureBias)) / 1000,
+    dRangePriority:    p(D185Idx.WideDRange),
+    monoWC:            isMonoTone ? decodeMonoShift(p(D185Idx.BlackImageTone)) : 0,
+    monoMG:            isMonoTone ? decodeMonoShift(p(D185Idx.MonochromaticRG)) : 0,
   }
 }
 
 // ==========================================================================
 // Reverse translation: UI values → camera preset properties (for writing)
 // ==========================================================================
-
-/** UI DR enum → preset raw percentage */
-const UI_DR_TO_PRESET: Record<number, number> = { 1: 100, 2: 200, 3: 400 }
-
-/** UI GrainEffect combined → preset flat enum */
-const UI_GRAIN_TO_PRESET: Record<number, number> = {
-  [GrainEffect.Off]:         1,
-  [GrainEffect.WeakSmall]:   2,
-  [GrainEffect.StrongSmall]: 3,
-  [GrainEffect.WeakLarge]:   4,
-  [GrainEffect.StrongLarge]: 5,
-}
 
 /** Observed defaults for unknown/uneditable properties (from camera scans). */
 const UNKNOWN_DEFAULTS: Record<number, number> = {
@@ -295,7 +344,8 @@ export function translateUIToPresetProps(
   }
 
   const props: RawProp[] = []
-  const isMono = MONOCHROME_SIMS.has(values.filmSimulation)
+  const isNoColor = NO_COLOR_SIMS.has(values.filmSimulation)
+  const isMonoTone = MONOCHROME_TONE_SIMS.has(values.filmSimulation)
 
   // D18E-D18F: ImageSize, ImageQuality — use base or defaults
   props.push(makeRaw(0xD18E))
@@ -311,11 +361,11 @@ export function translateUIToPresetProps(
   props.push(makeRaw(0xD192, packU16(values.filmSimulation || 1)))
 
   // D193-D194: Monochromatic WC/MG — ×10 encoding
-  // Only valid for monochrome film sims; camera rejects writing 0
-  if (isMono && values.monoWC !== 0) {
+  // Only valid for tunable monochrome film sims (excludes Sepia); camera rejects writing 0
+  if (isMonoTone && values.monoWC !== 0) {
     props.push(makeRaw(0xD193, packI16(Math.round(values.monoWC * 10))))
   }
-  if (isMono && values.monoMG !== 0) {
+  if (isMonoTone && values.monoMG !== 0) {
     props.push(makeRaw(0xD194, packI16(Math.round(values.monoMG * 10))))
   }
 
@@ -337,7 +387,7 @@ export function translateUIToPresetProps(
   // D19C: WB Color Temp (K) — must be written RIGHT AFTER D199 (WB mode).
   // Only include when WB mode is ColorTemp; camera rejects otherwise.
   if (values.whiteBalance === WBMode.ColorTemp && values.wbColorTemp > 0) {
-    props.push(makeRaw(0xD19C, packU16(values.wbColorTemp)))
+    props.push(makeRaw(0xD19C, packU16(nearestKelvinPreset(values.wbColorTemp))))
   }
 
   // D19A-D19B: WB Shift R/B (after D19C per official app order)
@@ -348,8 +398,8 @@ export function translateUIToPresetProps(
   props.push(makeRaw(0xD19D, packI16(Math.round(values.highlightTone * 10))))
   props.push(makeRaw(0xD19E, packI16(Math.round(values.shadowTone * 10))))
 
-  // D19F: Color×10 — only include for non-monochrome film sims
-  if (!isMono) {
+  // D19F: Color×10 — only include for color film sims (excludes Monochrome/Acros/Sepia)
+  if (!isNoColor) {
     props.push(makeRaw(0xD19F, packI16(Math.round(values.color * 10))))
   }
 
