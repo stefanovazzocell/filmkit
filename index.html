@@ -2,1236 +2,31 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; style-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#0d0d0d">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="icon" type="image/png" sizes="48x48" href="/icon-48.png">
+  <link rel="apple-touch-icon" href="/icon-192.png">
   <link rel="manifest" href="/manifest.json">
-  <title>FilmKit</title>
-  <meta name="description" content="Browser-based RAW converter and preset manager for Fujifilm X-series cameras. Uses WebUSB to connect directly to your camera — no install, no server.">
+  <title>FilmKit Studio</title>
+  <meta name="description" content="Web-based darkroom and preset studio for Fujifilm X-series cameras - live in-camera RAW conversion, recipe management, folder culling, and batch export over WebUSB, with offline PWA support.">
 
   <!-- Open Graph -->
-  <meta property="og:title" content="FilmKit">
-  <meta property="og:description" content="Browser-based RAW converter and preset manager for Fujifilm X-series cameras.">
+  <meta property="og:title" content="FilmKit Studio">
+  <meta property="og:description" content="Web-based darkroom and preset studio for Fujifilm X-series cameras. In-camera RAW conversion, recipe management, culling, and batch export over WebUSB.">
   <meta property="og:type" content="website">
-  <meta property="og:url" content="https://filmkit.eggrice.soy">
-  <meta property="og:image" content="https://filmkit.eggrice.soy/og-image.png">
-
-  <!-- Twitter Card -->
-  <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:image" content="https://filmkit.eggrice.soy/og-image.png">
-  <meta name="twitter:title" content="FilmKit">
-  <meta name="twitter:description" content="Browser-based RAW converter and preset manager for Fujifilm X-series cameras.">
-  <meta name="twitter:site" content="@eggricesoy">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fragment+Mono&family=Onest:wght@300;400;500&display=swap" rel="stylesheet">
-  <style>
-    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
-
-    :root {
-      --bg: #0d0d0d;
-      --canvas: #141414;
-      --surface: #1a1a1a;
-      --surface-raised: #212121;
-      --border: #2a2a2a;
-      --border-subtle: #222;
-      --text: #ccc;
-      --text-bright: #e8e8e8;
-      --text-dim: #666;
-      --text-muted: #444;
-      --accent: #c8956c;
-      --accent-dim: #a07050;
-      --accent-glow: rgba(200, 149, 108, 0.08);
-      --danger: #944;
-      --danger-bg: #2a1818;
-      --success: #6a9;
-      --success-bg: #1a2420;
-      --mono: 'Fragment Mono', 'SF Mono', 'Fira Code', monospace;
-      --sans: 'Onest', -apple-system, BlinkMacSystemFont, sans-serif;
-      /* Type scale — 4 tiers, separate for sans/mono */
-      --font-xl: 1.0rem;
-      --font-l: 0.8rem;
-      --font-m: 0.72rem;
-      --font-s: 0.58rem;
-      --mono-l: 0.7rem;
-      --mono-m: 0.6rem;
-      --mono-s: 0.5rem;
-      --left-w: 280px;
-      --right-w: 320px;
-      --radius: 4px;
-    }
-
-    html {
-      font-size: 18px; /* base size — scales all rem values (~125% of default 16px) */
-    }
-
-    body {
-      font-family: var(--sans);
-      background: var(--bg);
-      color: var(--text);
-      height: 100vh;
-      height: 100dvh;
-      overflow: hidden;
-      -webkit-tap-highlight-color: transparent;
-      touch-action: manipulation;
-    }
-
-    /* ================================================================
-       LAYOUT — left sidebar | canvas | right sidebar
-       ================================================================ */
-
-    .app {
-      display: grid;
-      grid-template-columns: var(--left-w) 1fr var(--right-w);
-      grid-template-rows: 1fr;
-      height: 100vh;
-    }
-
-    /* ================================================================
-       CANVAS — photo preview area
-       ================================================================ */
-
-    .canvas-area {
-      position: relative;
-      background: var(--canvas);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      overflow: hidden;
-      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.02'/%3E%3C/svg%3E");
-    }
-
-    .canvas-area::before {
-      content: '';
-      position: absolute;
-      inset: 0;
-      background: radial-gradient(ellipse at center, transparent 40%, rgba(0,0,0,0.4) 100%);
-      pointer-events: none;
-      z-index: 1;
-    }
-
-    .canvas-empty {
-      text-align: center;
-      color: var(--text-muted);
-      z-index: 2;
-    }
-    .canvas-empty .icon {
-      font-size: 2.5rem;
-      margin-bottom: 1rem;
-      opacity: 0.3;
-      display: block;
-      font-style: normal;
-    }
-    .canvas-empty p {
-      font-size: var(--font-xl);
-      font-weight: 300;
-      letter-spacing: 0.02em;
-    }
-
-    #result-panel {
-      display: none;
-      z-index: 2;
-      max-width: 100%;
-      max-height: 100%;
-      padding: 2rem;
-    }
-    #result-panel.visible {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-    }
-
-    .result-image {
-      max-width: 100%;
-      max-height: calc(100vh - 6rem);
-      object-fit: contain;
-      border-radius: 2px;
-      box-shadow: 0 8px 40px rgba(0,0,0,0.6), 0 2px 8px rgba(0,0,0,0.4);
-    }
-
-    .result-bar {
-      display: flex;
-      gap: 0.75rem;
-      align-items: center;
-      margin-top: 0.75rem;
-    }
-    .result-info {
-      font-family: var(--mono);
-      font-size: var(--mono-l);
-      color: var(--text-dim);
-    }
-    .result-bar a { text-decoration: none; }
-
-    .compare-toggle {
-      display: flex;
-      align-items: center;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 100px;
-      padding: 0.15rem;
-      gap: 0;
-      cursor: pointer;
-      user-select: none;
-    }
-    .compare-toggle-option {
-      font-family: var(--mono);
-      font-size: var(--mono-s);
-      letter-spacing: 0.04em;
-      padding: 0.2rem 0.5rem;
-      border-radius: 100px;
-      color: var(--text-muted);
-      transition: all 0.15s;
-    }
-    .compare-toggle-option.active {
-      background: var(--surface-raised);
-      color: var(--text);
-    }
-
-    .preview-overlay {
-      position: absolute;
-      inset: 0;
-      z-index: 10;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      pointer-events: none;
-      background: transparent;
-      transition: background 0.15s;
-    }
-    .preview-overlay.active {
-      background: rgba(0, 0, 0, 0.35);
-      pointer-events: auto;
-    }
-    .preview-status {
-      font-family: var(--mono);
-      font-size: var(--mono-l);
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: var(--text-muted);
-      padding: 0.5rem 1rem;
-      min-height: 1.8rem;
-      opacity: 0;
-      transition: opacity 0.15s;
-    }
-    .preview-overlay.active .preview-status {
-      color: var(--accent);
-      opacity: 1;
-    }
-    .needs-render {
-      position: absolute;
-      top: 0;
-      left: 0;
-      right: 0;
-      z-index: 5;
-      display: flex;
-      justify-content: center;
-    }
-    .needs-render-text {
-      font-family: var(--mono);
-      font-size: var(--mono-m);
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: var(--text-muted);
-      padding: 0.5rem 1rem;
-      opacity: 0;
-      transition: opacity 0.15s;
-    }
-    .needs-render-text.visible {
-      opacity: 1;
-    }
-
-    /* ================================================================
-       SIDEBARS — shared styles
-       ================================================================ */
-
-    .sidebar {
-      background: var(--surface);
-      display: flex;
-      flex-direction: column;
-      height: 100vh;
-      overflow: hidden;
-    }
-    .sidebar-left { border-right: 1px solid var(--border); }
-    .sidebar-right { border-left: 1px solid var(--border); }
-
-    .sidebar-header {
-      padding: 0.8rem 1rem;
-      border-bottom: 1px solid var(--border);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-shrink: 0;
-    }
-
-    .sidebar-header-brand {
-      flex-direction: column;
-      align-items: center;
-      gap: 0.4rem;
-      padding: 0.8rem 1rem 0.6rem;
-    }
-
-    .brand {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 0.3rem;
-    }
-
-    .brand-logo {
-      width: 128px;
-      height: 128px;
-    }
-
-    .brand-version {
-      font-family: var(--mono);
-      font-size: var(--mono-s);
-      color: var(--text-muted);
-      letter-spacing: 0.06em;
-    }
-
-    .sidebar-header h1 {
-      font-size: var(--font-xl);
-      font-weight: 500;
-      letter-spacing: 0.04em;
-      color: var(--text-bright);
-    }
-
-    .status-badge {
-      font-family: var(--mono);
-      font-size: var(--mono-s);
-      padding: 0.15rem 0.4rem;
-      border-radius: 2px;
-      font-weight: 500;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-    }
-    .status-badge.off { background: var(--danger-bg); color: #c88; }
-    .status-badge.on { background: var(--success-bg); color: var(--success); }
-
-    .sidebar-scroll {
-      flex: 1;
-      overflow-y: auto;
-      overflow-x: hidden;
-      scrollbar-width: thin;
-      scrollbar-color: var(--border) transparent;
-    }
-
-    .section {
-      padding: 0.75rem 1rem;
-      border-bottom: 1px solid var(--border-subtle);
-    }
-    .sidebar-right .section {
-      padding: 1rem;
-    }
-
-    .section-title {
-      font-family: var(--mono);
-      font-size: var(--mono-s);
-      font-weight: 500;
-      text-transform: uppercase;
-      letter-spacing: 0.1em;
-      color: var(--text-muted);
-      margin-bottom: 0.5rem;
-    }
-    /* ================================================================
-       BUTTONS
-       ================================================================ */
-
-    button {
-      font-family: var(--sans);
-      padding: 0.35rem 0.6rem;
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      background: var(--surface-raised);
-      color: var(--text);
-      font-size: var(--font-l);
-      cursor: pointer;
-      transition: all 0.12s ease;
-    }
-    button:hover:not(:disabled) {
-      background: #2a2a2a;
-      border-color: #3a3a3a;
-    }
-    button:disabled { opacity: 0.3; cursor: not-allowed; }
-
-    button.primary {
-      background: var(--accent-dim);
-      border-color: var(--accent);
-      color: #fff;
-    }
-    button.primary:hover:not(:disabled) {
-      background: var(--accent);
-    }
-
-    button.danger {
-      background: var(--danger-bg);
-      border-color: #533;
-    }
-    button.danger:hover:not(:disabled) { background: #332020; }
-
-    button.action {
-      width: 100%;
-      padding: 0.5rem;
-      font-size: var(--font-l);
-      font-weight: 500;
-      background: var(--accent-dim);
-      border-color: var(--accent);
-      color: #fff;
-      letter-spacing: 0.02em;
-    }
-    button.action:hover:not(:disabled) { background: var(--accent); }
-    button.action:disabled { opacity: 0.25; }
-
-    /* Active press feedback */
-    button:active:not(:disabled) { transform: scale(0.97); }
-
-    /* Keyboard focus — only visible when tabbing, not clicking */
-    button:focus-visible, select:focus-visible, input:focus-visible {
-      outline: 2px solid var(--accent-dim);
-      outline-offset: 1px;
-    }
-
-    /* ================================================================
-       LEFT SIDEBAR — connection, file, presets
-       ================================================================ */
-
-    .connection-row {
-      display: flex;
-      gap: 0.35rem;
-      align-items: center;
-    }
-    .camera-name {
-      font-size: var(--font-m);
-      color: var(--text-dim);
-      margin-bottom: 0.35rem;
-    }
-    .camera-name:empty {
-      display: none;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
-    .file-row {
-      display: flex;
-      gap: 0.35rem;
-      align-items: center;
-    }
-    .file-name {
-      font-size: var(--font-m);
-      color: var(--text-dim);
-      flex: 1;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
-    /* Preset list */
-    .preset-list {
-      display: flex;
-      flex-direction: column;
-      gap: 1px;
-    }
-    .preset-empty {
-      font-size: var(--font-m);
-      color: var(--text-muted);
-      font-style: italic;
-      padding: 0.5rem 0;
-    }
-    .preset-item {
-      display: flex;
-      align-items: center;
-      padding: 0.4rem 0.5rem;
-      border-radius: var(--radius);
-      cursor: pointer;
-      transition: all 0.1s;
-      gap: 0.4rem;
-    }
-    .preset-item:hover { background: var(--surface-raised); }
-    .preset-item.active {
-      background: var(--accent-glow);
-      border-left: 2px solid var(--accent);
-      padding-left: calc(0.5rem - 2px);
-    }
-    .preset-slot {
-      font-family: var(--mono);
-      font-size: var(--mono-s);
-      color: var(--text-muted);
-      min-width: 1.4rem;
-    }
-    .preset-item.active .preset-slot { color: var(--accent-dim); }
-    .preset-name {
-      font-size: var(--font-m);
-      color: var(--text-dim);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .preset-item.active .preset-name { color: var(--text-bright); }
-
-    .preset-delete {
-      font-size: var(--font-l);
-      line-height: 1;
-      padding: 0 0.3rem;
-      background: none;
-      border: none;
-      color: var(--text-muted);
-      cursor: pointer;
-      opacity: 0;
-      transition: opacity 0.1s, color 0.1s;
-      margin-left: auto;
-      flex-shrink: 0;
-    }
-    .preset-item:hover .preset-delete { opacity: 1; }
-    .preset-delete:hover { color: #c88; }
-
-    .preset-actions {
-      margin-top: 0.5rem;
-    }
-
-    /* Drag and drop */
-    .preset-item.dragging { opacity: 0.3; }
-    .preset-item.drag-over {
-      background: var(--accent-glow);
-      box-shadow: inset 0 0 0 1px var(--accent-dim);
-    }
-
-    /* Drag ghost — only the preset name, no slot prefix */
-    .drag-ghost {
-      position: fixed;
-      top: -100px;
-      left: -100px;
-      font-family: var(--sans);
-      font-size: var(--font-m);
-      color: var(--text-bright);
-      background: var(--surface-raised);
-      border: 1px solid var(--accent-dim);
-      border-radius: var(--radius);
-      padding: 0.25rem 0.6rem;
-      white-space: nowrap;
-      pointer-events: none;
-      z-index: 1000;
-    }
-
-    /* Add preset button */
-    .preset-add-btn {
-      width: 100%;
-      margin-top: 0.4rem;
-      padding: 0.3rem;
-      font-size: var(--font-s);
-      color: var(--text-muted);
-      background: none;
-      border: 1px dashed var(--border);
-      border-radius: var(--radius);
-      cursor: pointer;
-      transition: all 0.12s;
-    }
-    .preset-add-btn:hover {
-      color: var(--text-dim);
-      border-color: var(--text-muted);
-      background: var(--surface-raised);
-    }
-
-    .preset-io-row {
-      display: flex;
-      gap: 0.3rem;
-      margin-top: 0.3rem;
-    }
-    .preset-io-row button {
-      flex: 1;
-      padding: 0.3rem;
-      font-size: var(--font-s);
-      color: var(--text-muted);
-      background: none;
-      border: 1px dashed var(--border);
-      border-radius: var(--radius);
-    }
-    .preset-io-row button:hover:not(:disabled) {
-      color: var(--text-dim);
-      border-color: var(--text-muted);
-      background: var(--surface-raised);
-    }
-
-    /* Section dividers */
-    .preset-divider {
-      font-family: var(--mono);
-      font-size: var(--mono-s);
-      text-transform: uppercase;
-      letter-spacing: 0.1em;
-      color: var(--text-muted);
-      padding: 0.5rem 0.5rem 0.2rem;
-      margin-top: 0.3rem;
-      border-top: 1px solid var(--border-subtle);
-    }
-    .preset-divider-first {
-      margin-top: 0;
-      border-top: none;
-    }
-
-    /* RAF preset */
-    .preset-slot-raf {
-      font-size: var(--font-s);
-      color: var(--accent-dim);
-      letter-spacing: 0.03em;
-    }
-    .preset-raf.active .preset-slot-raf { color: var(--accent); }
-
-    .preset-local-section {
-      border-radius: var(--radius);
-      transition: background 0.12s;
-    }
-    .preset-local-section.drag-over {
-      background: var(--accent-glow);
-      box-shadow: inset 0 0 0 1px var(--accent-dim);
-    }
-
-    /* ================================================================
-       RIGHT SIDEBAR — conversion controls
-       ================================================================ */
-
-    /* Preset header bar */
-    .preset-bar {
-      padding: 0.5rem 1rem;
-      border-bottom: 1px solid var(--border);
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-      flex-shrink: 0;
-      min-height: 2.2rem;
-    }
-    .preset-bar-name {
-      font-family: var(--sans);
-      font-size: var(--font-m);
-      font-weight: 500;
-      color: var(--text-dim);
-      flex: 1;
-      min-width: 0;
-      background: none;
-      border: 1px solid transparent;
-      border-radius: var(--radius);
-      padding: 0.15rem 0.3rem;
-      outline: none;
-      transition: border-color 0.12s, color 0.12s;
-    }
-    .preset-bar-name:disabled {
-      opacity: 1;
-      cursor: default;
-    }
-    .preset-bar-name:not(:disabled) {
-      color: var(--text-bright);
-    }
-    .preset-bar-name:not(:disabled):hover {
-      border-color: var(--border);
-    }
-    .preset-bar-name:not(:disabled):focus {
-      border-color: var(--accent-dim);
-      background: var(--bg);
-    }
-    .preset-dirty {
-      font-family: var(--mono);
-      font-size: var(--mono-m);
-      color: var(--accent);
-      display: none;
-    }
-    .preset-dirty.visible { display: inline; }
-    .btn-revert {
-      font-size: var(--font-s);
-      padding: 0.15rem 0.4rem;
-      display: none;
-    }
-    .btn-revert.visible { display: inline-block; }
-
-    /* Controls */
-    select {
-      width: 100%;
-      padding: 0.35rem 0.45rem;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      color: var(--text);
-      font-family: var(--mono);
-      font-size: var(--mono-l);
-      outline: none;
-      transition: border-color 0.12s;
-    }
-    select:focus { border-color: var(--accent-dim); }
-
-    .control {
-      margin-bottom: 0.5rem;
-    }
-    .control:last-child { margin-bottom: 0; }
-
-    .control-label {
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      margin-bottom: 0.2rem;
-    }
-
-    .control-label span:first-child {
-      font-size: var(--font-m);
-      color: var(--text);
-      font-weight: 400;
-    }
-
-    .range-value {
-      font-family: var(--mono);
-      font-size: var(--mono-l);
-      color: var(--text);
-      min-width: 2.5rem;
-      text-align: right;
-    }
-
-    input[type="range"] {
-      -webkit-appearance: none;
-      appearance: none;
-      width: 100%;
-      height: 3px;
-      background: var(--border);
-      border-radius: 2px;
-      outline: none;
-      cursor: pointer;
-    }
-    input[type="range"]::-webkit-slider-thumb {
-      -webkit-appearance: none;
-      width: 12px;
-      height: 12px;
-      border-radius: 50%;
-      background: var(--text);
-      border: none;
-      cursor: pointer;
-      transition: background 0.12s;
-    }
-    input[type="range"]::-webkit-slider-thumb:hover {
-      background: var(--accent);
-    }
-    input[type="range"]::-moz-range-thumb {
-      width: 12px;
-      height: 12px;
-      border-radius: 50%;
-      background: var(--text);
-      border: none;
-      cursor: pointer;
-    }
-    input[type="range"]::-moz-range-thumb:hover {
-      background: var(--accent);
-    }
-
-    /* Log */
-    .log-section { border-bottom: none; }
-    .log-toggle {
-      font-family: var(--mono);
-      font-size: var(--mono-s);
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-      color: var(--text-muted);
-      cursor: pointer;
-      user-select: none;
-      list-style: none;
-      display: flex;
-      align-items: center;
-      gap: 0.4rem;
-    }
-    .log-toggle::-webkit-details-marker { display: none; }
-    .log-toggle::before {
-      content: '>';
-      display: inline-block;
-      transition: transform 0.15s;
-      font-size: var(--mono-s);
-    }
-    details[open] .log-toggle::before { transform: rotate(90deg); }
-
-    .log-actions {
-      display: flex;
-      gap: 0.3rem;
-      margin-top: 0.35rem;
-    }
-    .log-btn {
-      font-family: var(--mono);
-      font-size: var(--mono-s);
-      padding: 0.15rem 0.4rem;
-      letter-spacing: 0.04em;
-    }
-
-    #log {
-      margin-top: 0.35rem;
-      background: var(--bg);
-      border: 1px solid var(--border-subtle);
-      border-radius: var(--radius);
-      padding: 0.4rem;
-      font-family: var(--mono);
-      font-size: var(--mono-s);
-      line-height: 1.5;
-      max-height: 160px;
-      overflow-y: auto;
-      white-space: pre-wrap;
-      word-break: break-all;
-      scrollbar-width: thin;
-      scrollbar-color: var(--border) transparent;
-    }
-    .log-line.error { color: #c88; }
-    .log-line.success { color: var(--success); }
-    .log-line.info { color: #6880a0; }
-
-    /* Sidebar bottom bar — anchored at bottom */
-    .sidebar-bottom-bar {
-      padding: 0.6rem 1rem;
-      border-top: 1px solid var(--border);
-      flex-shrink: 0;
-    }
-
-    /* Auto-render toggle */
-    .toggle-row {
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-      cursor: pointer;
-      user-select: none;
-    }
-    .toggle-row input[type="checkbox"] {
-      accent-color: var(--accent);
-      width: 14px;
-      height: 14px;
-      cursor: pointer;
-    }
-    .toggle-label {
-      font-size: var(--font-m);
-      color: var(--text-dim);
-    }
-
-    /* Recent files */
-    .recent-files {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-      margin-top: 0.4rem;
-    }
-    .recent-files:empty { display: none; }
-    .recent-file {
-      display: flex;
-      align-items: center;
-      gap: 0.4rem;
-      padding: 0.25rem 0.35rem;
-      border-radius: var(--radius);
-      cursor: pointer;
-      transition: background 0.1s;
-    }
-    .recent-file:hover { background: var(--surface-raised); }
-    .recent-file.active { background: var(--accent-glow); }
-    .recent-thumb {
-      width: 32px;
-      height: 22px;
-      object-fit: cover;
-      border-radius: 2px;
-      background: var(--bg);
-      flex-shrink: 0;
-    }
-    .recent-name {
-      font-size: var(--font-s);
-      color: var(--text-dim);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .recent-file.active .recent-name { color: var(--text-bright); }
-    .recent-delete {
-      font-size: var(--font-l);
-      line-height: 1;
-      padding: 0 0.3rem;
-      background: none;
-      border: none;
-      color: var(--text-muted);
-      cursor: pointer;
-      opacity: 0;
-      transition: opacity 0.1s, color 0.1s;
-      margin-left: auto;
-      flex-shrink: 0;
-    }
-    .recent-file:hover .recent-delete { opacity: 1; }
-    .recent-delete:hover { color: #c88; }
-    /* Footer */
-    .app-footer {
-      padding: 0.5rem 1rem;
-      border-top: 1px solid var(--border-subtle);
-      text-align: center;
-      font-size: var(--font-s);
-      color: var(--text-muted);
-      line-height: 1.6;
-      flex-shrink: 0;
-    }
-    .app-footer a {
-      color: var(--text-dim);
-      text-decoration: none;
-      transition: color 0.12s;
-    }
-    .app-footer a:hover {
-      color: var(--accent);
-    }
-
-    /* Warning */
-    .warning-box {
-      margin: 0.75rem 1rem;
-      background: #221c10;
-      border: 1px solid #3a3020;
-      border-radius: var(--radius);
-      padding: 0.5rem 0.6rem;
-      font-size: var(--font-m);
-      color: #c8a870;
-    }
-
-    /* ================================================================
-       DIALOG OVERLAY
-       ================================================================ */
-
-    .dialog-overlay {
-      position: fixed;
-      inset: 0;
-      z-index: 200;
-      background: rgba(0, 0, 0, 0.65);
-      display: none;
-      align-items: center;
-      justify-content: center;
-    }
-    .dialog-overlay.visible { display: flex; }
-
-    .dialog-box {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 1.5rem;
-      max-width: 440px;
-      width: 90%;
-      display: flex;
-      flex-direction: column;
-      gap: 0.8rem;
-    }
-    .dialog-title {
-      font-size: var(--font-xl);
-      font-weight: 500;
-      color: var(--text-bright);
-    }
-    .dialog-message {
-      font-size: var(--font-l);
-      color: var(--text-dim);
-      line-height: 1.5;
-    }
-    .dialog-actions {
-      display: flex;
-      gap: 0.4rem;
-      justify-content: flex-end;
-    }
-
-    /* ================================================================
-       IMPORT DROPDOWN + PASTE OVERLAY
-       ================================================================ */
-
-    .import-dropdown-anchor { position: relative; flex: 1; }
-
-    .import-dropdown {
-      position: absolute;
-      top: 100%;
-      left: 0;
-      right: 0;
-      z-index: 10;
-      background: var(--surface-raised);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      overflow: hidden;
-      margin-top: 0.15rem;
-    }
-    .import-dropdown button {
-      display: block;
-      width: 100%;
-      padding: 0.35rem 0.5rem;
-      font-size: var(--font-s);
-      color: var(--text-dim);
-      background: none;
-      border: none;
-      border-radius: 0;
-      text-align: left;
-      cursor: pointer;
-    }
-    .import-dropdown button:hover {
-      background: var(--accent-glow);
-      color: var(--text-bright);
-    }
-
-    .paste-overlay {
-      position: fixed;
-      inset: 0;
-      z-index: 200;
-      background: rgba(0, 0, 0, 0.65);
-      display: none;
-      align-items: center;
-      justify-content: center;
-    }
-    .paste-overlay.visible { display: flex; }
-
-    .paste-box {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 1.5rem;
-      max-width: 440px;
-      width: 90%;
-      display: flex;
-      flex-direction: column;
-      gap: 0.6rem;
-    }
-    .paste-title {
-      font-size: var(--font-xl);
-      font-weight: 500;
-      color: var(--text-bright);
-    }
-    .paste-name-input {
-      font-family: var(--sans);
-      font-size: var(--font-l);
-      padding: 0.4rem 0.5rem;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      color: var(--text);
-      outline: none;
-    }
-    .paste-name-input:focus { border-color: var(--accent-dim); }
-    .paste-name-input::placeholder { color: var(--text-muted); }
-
-    .paste-textarea {
-      font-family: var(--mono);
-      font-size: var(--mono-m);
-      line-height: 1.5;
-      padding: 0.5rem;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      color: var(--text);
-      resize: vertical;
-      min-height: 10rem;
-      outline: none;
-    }
-    .paste-textarea:focus { border-color: var(--accent-dim); }
-    .paste-textarea::placeholder { color: var(--text-muted); }
-
-    .paste-hint {
-      font-size: var(--font-s);
-      color: var(--text-muted);
-      line-height: 1.5;
-    }
-    .paste-actions {
-      display: flex;
-      gap: 0.4rem;
-      justify-content: flex-end;
-    }
-
-    /* ================================================================
-       LOADING OVERLAY
-       ================================================================ */
-
-    .loading-overlay {
-      position: fixed;
-      inset: 0;
-      z-index: 100;
-      background: rgba(0, 0, 0, 0.65);
-      display: none;
-      align-items: center;
-      justify-content: center;
-      flex-direction: column;
-      gap: 1rem;
-    }
-    .loading-overlay.visible { display: flex; }
-
-    .loading-spinner {
-      width: 28px;
-      height: 28px;
-      border: 2px solid var(--border);
-      border-top-color: var(--accent);
-      border-radius: 50%;
-      animation: spin 0.8s linear infinite;
-    }
-    @keyframes spin { to { transform: rotate(360deg); } }
-
-    .loading-text {
-      font-family: var(--mono);
-      font-size: var(--mono-l);
-      color: var(--text-dim);
-      letter-spacing: 0.04em;
-    }
-
-    /* ================================================================
-       MOBILE TAB BAR — hidden on desktop
-       ================================================================ */
-
-    .mobile-tabs { display: none; }
-
-    /* ================================================================
-       RESPONSIVE — tabbed panels on narrow screens
-       ================================================================ */
-
-    @media (max-width: 900px) {
-      body {
-        display: flex;
-        flex-direction: column;
-      }
-
-      .app {
-        flex: 1;
-        min-height: 0;
-        grid-template-columns: 1fr;
-        grid-template-rows: 1fr;
-        height: auto;
-      }
-
-      /* ---- Panel switching: only active panel is visible ---- */
-      .app .sidebar-left,
-      .app .sidebar-right,
-      .app .canvas-area {
-        display: none;
-      }
-      .app[data-panel="preview"] .canvas-area  { display: flex; }
-      .app[data-panel="presets"] .sidebar-left  { display: flex; }
-      .app[data-panel="controls"] .sidebar-right { display: flex; }
-
-      /* ---- Sidebar adjustments ---- */
-      .sidebar {
-        height: auto;
-        flex: 1;
-        min-height: 0;
-      }
-      .sidebar-left {
-        border-right: none;
-      }
-      .sidebar-right {
-        border-left: none;
-      }
-
-      /* ---- Canvas area ---- */
-      .canvas-area::before {
-        background: radial-gradient(ellipse at center, transparent 30%, rgba(0,0,0,0.3) 100%);
-      }
-      #result-panel { padding: 1rem; }
-      .result-image {
-        max-height: calc(100% - 4rem);
-      }
-
-      /* ---- Touch targets: minimum 44px for interactive elements ---- */
-      button {
-        min-height: 40px;
-        padding: 0.45rem 0.7rem;
-      }
-      button.action {
-        min-height: 44px;
-        padding: 0.6rem;
-        font-size: var(--font-l);
-      }
-
-      select {
-        min-height: 40px;
-        padding: 0.45rem 0.5rem;
-        font-size: var(--font-l);
-      }
-
-      .preset-item {
-        min-height: 42px;
-        padding: 0.5rem 0.6rem;
-      }
-
-      .preset-delete, .recent-delete {
-        opacity: 1; /* always visible on touch — no hover */
-        padding: 0 0.5rem;
-        min-height: 42px;
-        display: flex;
-        align-items: center;
-      }
-
-      /* Larger slider thumbs */
-      input[type="range"] {
-        height: 6px;
-      }
-      input[type="range"]::-webkit-slider-thumb {
-        width: 22px;
-        height: 22px;
-      }
-      input[type="range"]::-moz-range-thumb {
-        width: 22px;
-        height: 22px;
-      }
-
-      /* Larger checkbox */
-      .toggle-row input[type="checkbox"] {
-        width: 18px;
-        height: 18px;
-      }
-
-      /* Recent files — larger touch area */
-      .recent-file {
-        min-height: 40px;
-        padding: 0.4rem;
-      }
-
-      /* Hide auto-render toggle on mobile — always auto-render on tab switch */
-      .sidebar-bottom-bar {
-        display: none;
-      }
-
-      /* Section spacing */
-      .section {
-        padding: 0.85rem 1rem;
-      }
-
-      /* Log btn row */
-      .log-btn {
-        min-height: 36px;
-        padding: 0.3rem 0.6rem;
-      }
-
-      /* ---- Bottom tab bar ---- */
-      .mobile-tabs {
-        display: flex;
-        background: var(--surface);
-        border-top: 1px solid var(--border);
-        flex-shrink: 0;
-        padding-bottom: env(safe-area-inset-bottom, 0);
-      }
-
-      .mobile-tab {
-        flex: 1;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 0.15rem;
-        min-height: 52px;
-        padding: 0.3rem 0;
-        background: none;
-        border: none;
-        border-top: 2px solid transparent;
-        border-radius: 0;
-        color: var(--text-muted);
-        font-family: var(--mono);
-        font-size: var(--mono-s);
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-        cursor: pointer;
-        transition: color 0.15s, border-color 0.15s;
-      }
-      .mobile-tab:active:not(:disabled) { transform: none; }
-      .mobile-tab:hover { background: none; border-color: transparent; }
-
-      .mobile-tab .tab-icon {
-        font-size: 1.1rem;
-        font-style: normal;
-        line-height: 1;
-      }
-
-      .mobile-tab.active {
-        color: var(--accent);
-        border-top-color: var(--accent);
-      }
-    }
-  </style>
+  <meta property="og:url" content="https://filmkit.rkt.one">
+  <meta property="og:image" content="https://filmkit.rkt.one/og-image.png">
+  <link rel="stylesheet" href="/src/style.css">
 </head>
 <body>
+  <!-- Window-wide drag-and-drop overlay -->
+  <div class="drop-overlay" id="drop-overlay">
+    <div class="drop-overlay-box">Drop .RAF, folder, or preset file</div>
+  </div>
+  <div class="toast" id="toast" aria-live="polite"></div>
+
   <!-- Loading overlay -->
   <div class="loading-overlay" id="loading-overlay">
     <div class="loading-spinner"></div>
@@ -1247,7 +42,7 @@
         placeholder="Paste preset text or .filmkit JSON here..."></textarea>
       <div class="paste-hint">
         Accepts .filmkit JSON or recipe text (e.g. from
-        <a href="https://fujixweekly.com/" target="_blank" rel="noopener" style="color:var(--accent)">Fuji X Weekly</a>).
+        <a href="https://fujixweekly.com/" target="_blank" rel="noopener">Fuji X Weekly</a>).
         Fields that can't be parsed will be skipped.
       </div>
       <div class="paste-actions">
@@ -1257,12 +52,247 @@
     </div>
   </div>
 
-  <!-- Reusable dialog overlay -->
-  <div class="dialog-overlay" id="dialog-overlay">
+  <!-- Batch Convert modal -->
+  <div class="dialog-overlay" id="batch-overlay">
     <div class="dialog-box">
-      <div class="dialog-title" id="dialog-title"></div>
-      <div class="dialog-message" id="dialog-message"></div>
-      <div class="dialog-actions" id="dialog-actions"></div>
+      <div class="dialog-title">Batch Convert Folder</div>
+      <div class="settings-grid">
+        <div class="control">
+          <label for="batch-recipe">Recipe / Settings</label>
+          <select id="batch-recipe"></select>
+        </div>
+        <div class="control">
+          <label for="batch-scope">Photos to Convert</label>
+          <select id="batch-scope">
+            <option value="all" selected>All photos in folder</option>
+            <option value="picked">Picked only (P)</option>
+            <option value="rated3">Rated &#8805;3&#9733;</option>
+          </select>
+        </div>
+        <div class="control">
+          <label for="batch-subfolder">Output Subfolder</label>
+          <input type="text" id="batch-subfolder" class="paste-name-input" value="FilmKit_Export">
+        </div>
+        <div class="control">
+          <label for="batch-conflict">Existing Files</label>
+          <select id="batch-conflict">
+            <option value="skip" selected>Skip existing</option>
+            <option value="overwrite">Overwrite</option>
+          </select>
+        </div>
+      </div>
+      <div id="batch-progress-wrap" class="batch-progress-wrap" hidden>
+        <progress id="batch-progress" class="batch-progress" value="0" max="100"></progress>
+        <div id="batch-status" class="batch-status"></div>
+      </div>
+      <div class="dialog-actions">
+        <button id="batch-cancel">Cancel</button>
+        <button id="batch-start" class="primary">Start Batch</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Recipe Library modal -->
+  <div class="dialog-overlay" id="recipe-overlay">
+    <div class="recipe-box">
+      <div class="settings-header">
+        <div class="dialog-title">Recipe Library</div>
+        <div class="recipe-header-actions">
+          <button id="btn-save-to-library" class="primary">Save Current to Library</button>
+          <button id="recipe-close">Close</button>
+        </div>
+      </div>
+      <div class="recipe-toolbar">
+        <input type="search" id="recipe-search" class="paste-name-input recipe-search" placeholder="Search recipes, authors, film sims...">
+        <select id="recipe-sim-filter" class="recipe-sim-filter">
+          <option value="">All Film Sims</option>
+        </select>
+      </div>
+      <div class="recipe-chips" id="recipe-chips">
+        <button type="button" class="recipe-chip active" data-tag="all">All</button>
+        <button type="button" class="recipe-chip" data-tag="custom">Custom</button>
+        <button type="button" class="recipe-chip" data-tag="color">Color</button>
+        <button type="button" class="recipe-chip" data-tag="bw">B&amp;W</button>
+        <button type="button" class="recipe-chip" data-tag="daylight">Daylight</button>
+        <button type="button" class="recipe-chip" data-tag="night">Night</button>
+        <button type="button" class="recipe-chip" data-tag="portrait">Portrait</button>
+        <button type="button" class="recipe-chip" data-tag="street">Street</button>
+      </div>
+      <div class="recipe-grid" id="recipe-grid"></div>
+    </div>
+  </div>
+
+  <!-- Shareable Card Export modal -->
+  <div class="dialog-overlay" id="recipe-card-overlay">
+    <div class="settings-box recipe-card-box">
+      <div class="settings-header">
+        <div class="dialog-title">Shareable Card</div>
+        <button id="recipe-card-close">Close</button>
+      </div>
+      <div class="recipe-card-layout">
+        <div class="recipe-card-preview-wrap">
+          <canvas id="recipe-card-canvas" class="recipe-card-canvas"></canvas>
+        </div>
+        <div class="recipe-card-controls">
+          <div class="control">
+            <label for="card-theme">Theme</label>
+            <select id="card-theme">
+              <option value="light" selected>Light</option>
+              <option value="dark">Dark</option>
+            </select>
+          </div>
+          <div class="control">
+            <label for="card-border">Border</label>
+            <select id="card-border">
+              <option value="polaroid" selected>Polaroid</option>
+              <option value="minimal">Minimal</option>
+            </select>
+          </div>
+          <div class="control">
+            <label for="card-font">Font</label>
+            <div class="card-font-row">
+              <select id="card-font">
+                <option value="auto" selected>Auto (Sans + Mono)</option>
+                <option value="sans">System Sans</option>
+                <option value="mono">Monospace</option>
+                <option value="serif">Serif</option>
+              </select>
+              <button type="button" id="card-load-fonts" class="card-load-fonts-btn" title="Load fonts installed on this device">Local&hellip;</button>
+            </div>
+          </div>
+          <div class="control">
+            <label for="card-caption">Title</label>
+            <input type="text" id="card-caption" class="paste-name-input" placeholder="Leave empty for no title">
+          </div>
+          <div class="card-checks">
+            <label class="card-check"><input type="checkbox" id="card-show-sim" checked> Film Simulation</label>
+            <label class="card-check"><input type="checkbox" id="card-show-settings" checked> Tone / Color / Grain</label>
+            <label class="card-check"><input type="checkbox" id="card-show-exif" checked> EXIF Exposure</label>
+            <label class="card-check"><input type="checkbox" id="card-show-camera" checked> Camera &amp; Lens</label>
+          </div>
+          <div class="dialog-actions">
+            <button id="card-download" class="primary">Download Card (JPEG)</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Keyboard Shortcuts Cheat Sheet modal -->
+  <div class="dialog-overlay" id="shortcuts-overlay">
+    <div class="settings-box shortcuts-box">
+      <div class="settings-header">
+        <div class="dialog-title">Keyboard Shortcuts</div>
+        <button id="shortcuts-close">Close</button>
+      </div>
+      <div class="shortcuts-group">
+        <div class="settings-section-title">Preview &amp; Compare</div>
+        <div class="shortcut-row"><span>Hold to view Original</span><kbd>\</kbd></div>
+        <div class="shortcut-row"><span>Toggle Clipping Zebra</span><kbd>J</kbd></div>
+        <div class="shortcut-row"><span>Fit image to screen</span><kbd>F</kbd></div>
+        <div class="shortcut-row"><span>Toggle 100% zoom</span><kbd>Z</kbd></div>
+      </div>
+      <div class="shortcuts-group">
+        <div class="settings-section-title">Editing &amp; Export</div>
+        <div class="shortcut-row"><span>Render &amp; Download</span><kbd>Ctrl/Cmd + S</kbd></div>
+        <div class="shortcut-row"><span>Undo / Redo</span><kbd>Ctrl/Cmd + Z / Shift+Z</kbd></div>
+        <div class="shortcut-row"><span>Copy Settings</span><kbd>Ctrl/Cmd + Shift + C</kbd></div>
+        <div class="shortcut-row"><span>Paste Settings</span><kbd>Ctrl/Cmd + Shift + V</kbd></div>
+      </div>
+      <div class="shortcuts-group">
+        <div class="settings-section-title">Folder &amp; Culling</div>
+        <div class="shortcut-row"><span>Previous / Next photo</span><kbd>&larr; / &rarr;</kbd></div>
+        <div class="shortcut-row"><span>Pick / Reject / Unflag</span><kbd>P / X / U</kbd></div>
+        <div class="shortcut-row"><span>Star rating (0 clears)</span><kbd>1 &ndash; 5 / 0</kbd></div>
+        <div class="shortcut-row"><span>Show this cheat sheet</span><kbd>?</kbd></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings & Diagnostics modal -->
+  <div class="dialog-overlay" id="settings-overlay">
+    <div class="settings-box">
+      <div class="settings-header">
+        <div class="dialog-title">Settings &amp; Diagnostics</div>
+        <button id="settings-close">Close</button>
+      </div>
+
+      <div>
+        <div class="settings-section-title">Preview &amp; Output</div>
+        <div class="settings-grid">
+          <div class="control">
+            <label for="preview-mode">Preview Quality</label>
+            <select id="preview-mode">
+              <option value="thumb">Thumbnail (Fastest)</option>
+              <option value="preview" selected>Preview JPEG (Fast)</option>
+              <option value="full">Full JPEG (Slow)</option>
+            </select>
+          </div>
+          <div class="control">
+            <label for="output-format">Render Format</label>
+            <select id="output-format"></select>
+          </div>
+          <div class="control">
+            <label for="output-size">Render Size</label>
+            <select id="output-size"></select>
+          </div>
+          <div class="control" id="output-quality-group">
+            <label for="output-quality">Render Quality</label>
+            <select id="output-quality"></select>
+          </div>
+          <div class="control">
+            <label for="output-colorspace">Color Space</label>
+            <select id="output-colorspace"></select>
+          </div>
+          <div class="control color-pair-row">
+            <div class="color-picker-item">
+              <label for="zebra-hi-color">Highlight Zebra</label>
+              <input type="color" id="zebra-hi-color" class="color-input" value="#ff3b30">
+            </div>
+            <div class="color-picker-item">
+              <label for="zebra-lo-color">Shadow Zebra</label>
+              <input type="color" id="zebra-lo-color" class="color-input" value="#3b82f6">
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="settings-section-title">Backups &amp; Snapshots</div>
+        <div class="log-actions">
+          <button id="btn-snapshot-backup" class="log-btn">Snapshot Camera</button>
+          <button id="btn-export-backup" class="log-btn">Export Backup</button>
+          <button id="btn-import-backup" class="log-btn">Import Backup</button>
+        </div>
+        <div id="backup-list" class="backup-list"></div>
+      </div>
+
+      <details class="settings-details" id="diag-details">
+        <summary class="settings-details-summary">Camera Diagnostics</summary>
+        <dl id="diag-list" class="diag-list"></dl>
+        <div class="log-actions">
+          <button id="btn-copy-support" class="log-btn">Copy Support Report</button>
+          <button id="btn-scan-props" class="log-btn">Dump Props</button>
+        </div>
+      </details>
+
+      <div>
+        <div class="settings-section-title">Data &amp; Reset</div>
+        <div class="log-actions">
+          <button id="btn-clear-history" class="log-btn">Clear History &amp; Cache</button>
+          <button id="btn-clear-custom-recipes" class="log-btn">Clear Custom Recipes</button>
+          <button id="btn-reset-settings" class="log-btn danger">Reset Settings</button>
+        </div>
+      </div>
+
+      <details class="settings-details" id="debug-log-details">
+        <summary class="settings-details-summary">Debug Log</summary>
+        <div class="log-actions">
+          <button id="btn-copy-log" class="log-btn">Copy Log</button>
+          <button id="btn-clear-log" class="log-btn">Clear</button>
+        </div>
+        <div id="log"></div>
+      </details>
     </div>
   </div>
 
@@ -1273,24 +303,28 @@
     <div class="sidebar sidebar-left">
       <div class="sidebar-header sidebar-header-brand">
         <div class="brand">
-          <img src="/logo.svg" alt="FilmKit" class="brand-logo">
-          <h1>FilmKit</h1>
+          <img src="/logo.svg" alt="FilmKit Studio" class="brand-logo">
+          <h1>FilmKit Studio</h1>
           <span class="brand-version" id="brand-version"></span>
         </div>
-      </div>
-
-      <div class="warning-box" id="browser-warning" hidden>
-        WebUSB not supported. Use Chrome, Edge, or Brave.
       </div>
 
       <div class="sidebar-scroll">
         <!-- Connection -->
         <div class="section">
-          <div class="section-title">Camera <span id="status" class="status-badge off">Disconnected</span></div>
-          <div id="camera-name" class="camera-name"></div>
-          <div class="connection-row">
-            <button id="btn-connect" class="primary">Connect</button>
-            <button id="btn-disconnect" class="danger" disabled>Disconnect</button>
+          <div class="camera-card" id="camera-card">
+            <div class="camera-card-row">
+              <span id="status" class="camera-status-dot off" title="Disconnected"></span>
+              <span id="camera-name" class="camera-name">No camera connected</span>
+              <span id="camera-battery" class="camera-battery" hidden></span>
+            </div>
+            <div class="connection-row">
+              <button id="btn-connect" class="primary">Connect</button>
+              <button id="btn-disconnect" class="danger" disabled>Disconnect</button>
+            </div>
+            <div class="warning-box camera-warning-box" id="browser-warning" hidden>
+              WebUSB not supported. Use Chrome, Edge, or Brave.
+            </div>
           </div>
         </div>
 
@@ -1306,17 +340,32 @@
         </div>
 
         <!-- File -->
-        <div class="section" style="border-bottom:none">
+        <div class="section">
           <div class="section-title">File</div>
-          <button id="btn-select-raf" class="action" disabled>Open RAF</button>
+          <div class="file-btn-row">
+            <button id="btn-select-raf" class="action" disabled>Open RAF</button>
+            <button id="btn-open-folder" class="action" disabled>Open Folder</button>
+          </div>
+          <div id="folder-nav" class="folder-nav" hidden>
+            <button id="btn-folder-first" title="First RAF">|&#9664;</button>
+            <button id="btn-folder-prev" title="Previous RAF (&#8592;)">&#9664;</button>
+            <span id="folder-counter" class="folder-counter">0 / 0</span>
+            <button id="btn-folder-next" title="Next RAF (&#8594;)">&#9654;</button>
+            <button id="btn-folder-last" title="Last RAF">&#9654;|</button>
+          </div>
           <div id="recent-files" class="recent-files"></div>
         </div>
 
       </div>
 
+      <div class="sidebar-settings-row">
+        <button id="btn-settings" class="btn-settings" title="Settings &amp; Diagnostics">&#9881; Settings &amp; Log</button>
+        <button id="btn-shortcuts" class="btn-shortcuts" title="Keyboard Shortcuts (?)">?</button>
+      </div>
+
       <footer class="app-footer">
-        <div>Made with &#9829; by <a href="https://eggrice.soy" target="_blank" rel="noopener">eggrice.soy</a> · <a href="https://x.com/eggricesoy" target="_blank" rel="noopener">@eggricesoy</a></div>
-        <div><a href="https://github.com/eggricesoy/filmkit" target="_blank" rel="noopener">Source on GitHub</a></div>
+        <div>Fork by <a href="https://stefanovazzoler.com" target="_blank" rel="noopener">Stefano</a> · <a href="https://github.com/stefanovazzocell/filmkit" target="_blank" rel="noopener">Source on GitHub</a></div>
+        <div>Originally by <a href="https://eggrice.soy" target="_blank" rel="noopener">eggrice.soy</a></div>
       </footer>
     </div>
 
@@ -1330,6 +379,7 @@
       <div class="preview-overlay">
         <div id="preview-status" class="preview-status"></div>
       </div>
+      <div id="original-badge" class="original-badge">ORIGINAL</div>
 
       <div class="canvas-empty" id="canvas-empty">
         <em class="icon">&#9649;</em>
@@ -1337,17 +387,54 @@
       </div>
 
       <div id="result-panel">
-        <img id="result-img" class="result-image" alt="Converted JPEG">
+        <div class="preview-stage" id="preview-stage">
+          <img id="result-img" class="result-image" alt="Converted JPEG">
+          <canvas id="zebra-overlay" class="media-overlay zebra-overlay" hidden></canvas>
+          <div id="compare-clip" class="compare-clip" hidden>
+            <img id="compare-overlay-img" class="media-overlay compare-overlay-img" alt="">
+          </div>
+          <div id="split-divider" class="split-divider" hidden>
+            <div class="split-handle"></div>
+          </div>
+          <span id="split-label-left" class="split-label split-label-left" hidden>Original</span>
+          <span id="split-label-right" class="split-label split-label-right" hidden>Converted</span>
+        </div>
         <div class="result-bar">
           <div class="compare-toggle" id="compare-toggle">
             <span class="compare-toggle-option" id="compare-original">Original</span>
             <span class="compare-toggle-option active" id="compare-converted">Converted</span>
+            <span class="compare-toggle-option" id="compare-split">Split</span>
           </div>
-          <span id="result-info" class="result-info"></span>
-          <a id="result-download" download="converted.jpg">
-            <button>Save</button>
-          </a>
+          <button type="button" id="btn-pin-a" class="zoom-pill" title="Pin current look as A for side-by-side recipe comparison">Pin A</button>
+          <button type="button" id="btn-zebra" class="zoom-pill" title="Toggle Highlight/Shadow Clipping Zebra (J)">Zebra</button>
+          <button type="button" id="btn-recipe-card" class="zoom-pill" title="Export Shareable Card">Card</button>
+          <button id="zoom-pill" class="zoom-pill" title="Click to toggle Fit / 100% (or double-click image)">Fit</button>
         </div>
+        <div id="exif-strip" class="exif-strip"></div>
+      </div>
+
+      <!-- Collapsible bottom filmstrip (visible when folder is open) -->
+      <div id="filmstrip-wrap" class="filmstrip-wrap" hidden>
+        <div class="filmstrip-bar">
+          <div class="filmstrip-bar-left">
+            <button type="button" id="filmstrip-toggle" class="filmstrip-toggle">Filmstrip</button>
+            <div class="filmstrip-filters" id="filmstrip-filters">
+              <button type="button" class="filmstrip-filter-btn active" data-filter="all">All</button>
+              <button type="button" class="filmstrip-filter-btn" data-filter="picked">Picked</button>
+              <button type="button" class="filmstrip-filter-btn" data-filter="rated3">&#8805;3&#9733;</button>
+            </div>
+            <div class="filmstrip-cull-bar" id="filmstrip-cull-bar">
+              <button type="button" id="btn-cull-pick" class="cull-btn" title="Pick (P)">&#10003;</button>
+              <button type="button" id="btn-cull-reject" class="cull-btn" title="Reject (X)">&#10005;</button>
+              <span class="cull-stars" id="cull-stars" title="Star rating (1–5, 0 to clear)"></span>
+            </div>
+          </div>
+          <div class="filmstrip-actions">
+            <button type="button" id="btn-load-sidecar" class="filmstrip-action" hidden>Load .FP2 sidecar</button>
+            <button type="button" id="btn-batch-convert" class="filmstrip-action">Batch Convert...</button>
+          </div>
+        </div>
+        <div id="filmstrip-list" class="filmstrip-list"></div>
       </div>
     </div>
 
@@ -1363,6 +450,14 @@
       </div>
 
       <div class="sidebar-scroll">
+        <!-- Live Histogram -->
+        <div class="section" id="histogram-section" hidden>
+          <details class="histogram-details" open>
+            <summary>Histogram</summary>
+            <canvas id="histogram-canvas" class="histogram-canvas" width="256" height="64"></canvas>
+          </details>
+        </div>
+
         <!-- Film Simulation -->
         <div class="section">
           <div class="control">
@@ -1382,23 +477,22 @@
           <div class="control" id="wb-color-temp-group" hidden>
             <div class="control-label">
               <span>Color Temp</span>
-              <span class="range-value" id="wb-color-temp-val">6500K</span>
+              <span class="range-value" id="wb-color-temp-val">6300K</span>
             </div>
-            <input type="range" id="wb-color-temp" min="2500" max="10000" value="6500" step="100">
+            <input type="range" id="wb-color-temp" min="0" max="30" value="24" step="1">
           </div>
-          <div class="control">
+          <div class="control" id="wb-shift-group">
             <div class="control-label">
-              <span>WB Shift R</span>
-              <span class="range-value" id="wb-shift-r-val">0</span>
+              <span>WB Shift</span>
+              <span class="range-value" id="wb-shift-readout">R:0 B:0</span>
             </div>
-            <input type="range" id="wb-shift-r" min="-9" max="9" value="0" step="1">
-          </div>
-          <div class="control">
-            <div class="control-label">
-              <span>WB Shift B</span>
-              <span class="range-value" id="wb-shift-b-val">0</span>
+            <div class="shift-pad-wrap">
+              <canvas id="wb-shift-pad" class="shift-pad" tabindex="0" aria-label="White Balance Shift 2D Pad (Red/Cyan and Blue/Amber)" title="Drag or use arrow keys. Double-click to reset."></canvas>
             </div>
-            <input type="range" id="wb-shift-b" min="-9" max="9" value="0" step="1">
+            <input type="range" id="wb-shift-r" min="-9" max="9" value="0" step="1" hidden>
+            <span id="wb-shift-r-val" hidden>0</span>
+            <input type="range" id="wb-shift-b" min="-9" max="9" value="0" step="1" hidden>
+            <span id="wb-shift-b-val" hidden>0</span>
           </div>
         </div>
 
@@ -1409,7 +503,7 @@
               <span>Exposure (EV)</span>
               <span class="range-value" id="exposure-val">0.0</span>
             </div>
-            <input type="range" id="exposure" min="-3" max="3" value="0" step="0.33">
+            <input type="range" id="exposure" min="-9" max="9" value="0" step="1">
           </div>
           <div class="control">
             <div class="control-label"><span>Dynamic Range</span></div>
@@ -1428,14 +522,14 @@
               <span>Highlights</span>
               <span class="range-value" id="highlights-val">0</span>
             </div>
-            <input type="range" id="highlights" min="-2" max="4" value="0" step="0.5">
+            <input type="range" id="highlights" min="-4" max="4" value="0" step="0.5">
           </div>
           <div class="control">
             <div class="control-label">
               <span>Shadows</span>
               <span class="range-value" id="shadows-val">0</span>
             </div>
-            <input type="range" id="shadows" min="-2" max="4" value="0" step="0.5">
+            <input type="range" id="shadows" min="-4" max="4" value="0" step="0.5">
           </div>
         </div>
 
@@ -1450,17 +544,18 @@
           </div>
           <div class="control" id="mono-wc-group" hidden>
             <div class="control-label">
-              <span>WC (Warm/Cool)</span>
-              <span class="range-value" id="mono-wc-val">0</span>
+              <span>Mono Tone (WC / MG)</span>
+              <span class="range-value" id="mono-shift-readout">WC:0 MG:0</span>
             </div>
-            <input type="range" id="mono-wc" min="-18" max="18" value="0" step="1">
+            <div class="shift-pad-wrap">
+              <canvas id="mono-shift-pad" class="shift-pad" tabindex="0" aria-label="Monochrome Warm/Cool and Magenta/Green 2D Pad" title="Drag or use arrow keys. Double-click to reset."></canvas>
+            </div>
+            <input type="range" id="mono-wc" min="-18" max="18" value="0" step="1" hidden>
+            <span id="mono-wc-val" hidden>0</span>
           </div>
           <div class="control" id="mono-mg-group" hidden>
-            <div class="control-label">
-              <span>MG (Magenta/Green)</span>
-              <span class="range-value" id="mono-mg-val">0</span>
-            </div>
-            <input type="range" id="mono-mg" min="-18" max="18" value="0" step="1">
+            <input type="range" id="mono-mg" min="-18" max="18" value="0" step="1" hidden>
+            <span id="mono-mg-val" hidden>0</span>
           </div>
           <div class="control">
             <div class="control-label">
@@ -1507,19 +602,13 @@
             <div class="control-label"><span>Smooth Skin</span></div>
             <select id="smooth-skin"></select>
           </div>
-        </div>
-
-        <!-- Log -->
-        <div class="section log-section">
-          <details>
-            <summary class="log-toggle">Debug Log</summary>
-            <div class="log-actions">
-              <button id="btn-copy-log" class="log-btn">Copy Log</button>
-              <button id="btn-clear-log" class="log-btn">Clear</button>
-              <button id="btn-scan-props" class="log-btn">Dump Props</button>
-            </div>
-            <div id="log"></div>
-          </details>
+          <div class="control">
+            <div class="control-label"><span>Lens Modulation Opt.</span></div>
+            <select id="lens-mod-opt">
+              <option value="1">On</option>
+              <option value="2">Off</option>
+            </select>
+          </div>
         </div>
       </div>
 
@@ -1527,11 +616,20 @@
       <div class="sidebar-bottom-bar">
         <label class="toggle-row">
           <input type="checkbox" id="auto-render" checked>
-          <span class="toggle-label">Auto-render</span>
+          <span class="toggle-label">Auto-preview</span>
         </label>
-        <button id="btn-render" class="action" style="margin-top:0.4rem" hidden>Render</button>
+        <button id="btn-render" class="action" hidden>Preview</button>
+        <button id="btn-full-render" class="action" hidden>Render &amp; Download</button>
+        <button id="output-summary-pill" class="output-summary-pill" title="Click to configure preview &amp; render output">JPEG · L 3:2 · Fine</button>
       </div>
     </div>
+  </div>
+
+  <!-- PWA update banner -->
+  <div id="sw-update-banner" class="sw-update-banner" hidden>
+    <span>Update available</span>
+    <button id="sw-update-reload" class="primary">Reload</button>
+    <button id="sw-update-dismiss" aria-label="Dismiss">&times;</button>
   </div>
 
   <!-- Mobile bottom tab bar — hidden on desktop via CSS -->
@@ -1549,6 +647,15 @@
       Controls
     </button>
   </nav>
+
+  <!-- Reusable dialog overlay (last in DOM so confirmations stack above all other modals) -->
+  <div class="dialog-overlay" id="dialog-overlay">
+    <div class="dialog-box">
+      <div class="dialog-title" id="dialog-title"></div>
+      <div class="dialog-message" id="dialog-message"></div>
+      <div class="dialog-actions" id="dialog-actions"></div>
+    </div>
+  </div>
 
   <script type="module" src="/src/main.ts"></script>
 </body>
