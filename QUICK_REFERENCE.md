@@ -1,10 +1,10 @@
-# FilmKit quick reference
+# FilmKit Studio - Quick Reference
 
 ## Why WebUSB
 
-- Zero install friction, works in any Chromium browser (Chrome, Edge, Brave)
-- PTP protocol is simple enough to implement in TypeScript
-- If WebUSB proves limiting, the TypeScript PTP code can move to a Tauri/Electron backend with minimal rework
+- Zero install friction, works in any Chromium browser (Chrome, Edge, Brave) on desktop and Android
+- PTP protocol is simple enough to implement directly in TypeScript with zero runtime dependencies
+- Static PWA architecture runs 100% client-side and works offline once installed
 
 ## References
 
@@ -12,27 +12,47 @@ Built on the reverse-engineering work of:
 - [pinpox/rawji](https://github.com/pinpox/rawji)
 - [petabyt/fudge](https://github.com/nickelsh/fudge)
 - [libgphoto2](http://www.gphoto.org/)
-- ISO 15740 — PTP specification.
+- ISO 15740: PTP specification
 
-Additional protocol details (preset properties, encoding tables, write behavior) were reverse-engineered via Wireshark USB captures of the official Fujifilm X RAW Studio app.
+Additional protocol details (preset properties, encoding tables, write ordering, and X-Processor 5 ranges) were reverse-engineered via Wireshark USB captures of Fujifilm X RAW Studio.
 
-### Directory overview
+### Directory Overview
 
 ```
 src/
-├── main.ts              UI, event handlers, preset list, drag-and-drop
-├── preset-store.ts      Preset data model, slot map, localStorage, dedup
+├── main.ts                  UI, preview/zoom/split/zebra/histogram, folder/filmstrip, modals
+├── style.css                Dark-room theme, squircle progressive enhancement, responsive layout
+├── preset-store.ts          Preset data model, slot map, localStorage persistence, dedup
+├── backup-store.ts          Browser-stored camera snapshots & .filmkit-backup.json import/export
+├── batch.ts                 Sequential folder batch RAW conversion with AbortController & per-photo mode
+├── folder-cull.ts           Pick/Reject/Star culling state, filtering, and persistence
+├── parse-text-preset.ts     Fuzzy Fuji X Weekly text recipe parser
+├── preset-url.ts            v1 base64url preset encoding/decoding and standardized #recipe= hash params
+├── export/
+│   └── recipe-card.ts       Configurable Shareable Card canvas renderer (themes, borders, local fonts)
+├── ui/
+│   └── shift-pad.ts         Interactive 2D White Balance Shift & Mono WC/MG canvas pad
+├── recipes/
+│   ├── catalog.ts           Static curated catalog of 20 Fujifilm community recipes
+│   └── custom-library.ts    Persistent Custom Recipe Library CRUD & deduplication
 ├── profile/
-│   ├── d185.ts          Native d185 profile patching (625-byte format)
-│   ├── enums.ts         Film sim, WB, grain, effects, DR enums
-│   └── preset-translate.ts  Camera preset ↔ UI value translation
+│   ├── d185.ts              Fixed 0x201 d185 profile patching, XP5 detection, capture-DR guard
+│   ├── enums.ts             Film sim, WB, Kelvin presets, EV codes, FileType/Size/Quality/ColorSpace
+│   ├── fp-xml.ts            Fujifilm X RAW Studio .FP1/.FP2/.FP3 XML parser & serializer
+│   └── preset-translate.ts  Camera preset ↔ UI value translation & input sanitization
 ├── ptp/
-│   ├── session.ts       FujiCamera: connect, loadRaf, reconvert, writePreset
-│   ├── transport.ts     WebUSB bulk transfer I/O
-│   ├── container.ts     PTP container pack/unpack
-│   └── constants.ts     PTP opcodes, Fuji property IDs
+│   ├── backend.ts           Atomic, serializable CameraBackend interface (convert, convertBatch, presets, battery)
+│   ├── session.ts           FujiCamera implementation: connect, convert, writePreset, 0xD36B battery, queue
+│   ├── transport.ts         WebUSB bulk transfer I/O with timeouts & 512 MB response ceiling
+│   ├── container.ts         Zero-copy PTP container pack/unpack
+│   └── constants.ts         PTP opcodes, Fuji property IDs
 └── util/
-    └── binary.ts        Pack/unpack helpers, PTP string parsing
+    ├── binary.ts            Bounds-checked PTPReader, pack/unpack helpers, UTF-16LE PTP strings
+    ├── exif.ts              Zero-dependency JPEG EXIF reader (Model, Lens, Focal, f/, Shutter, ISO)
+    ├── preview-cache.ts     In-memory LRU ObjectURL preview cache with eviction revocation
+    └── raf-thumb.ts         Zero-dependency RAF header (0x54/0x58) embedded JPEG thumbnail extractor
+tests/
+└── *.test.ts                12 zero-dep unit test suites (`npm test` via Node 22 `--experimental-strip-types`)
 ```
 
 ## PTP Protocol
@@ -50,45 +70,51 @@ Container (12-byte header + payload):
 
 ### RAW Conversion Workflow
 
-1. `OpenSession` (0x1002)
-2. `SendObjectInfo` (0x900C) + `SendObject2` (0x900D) — upload RAF via vendor commands
-3. `GetDevicePropValue` (0x1015, prop=0xD185) — read base conversion profile
-4. `SetDevicePropValue` (0x1016, prop=0xD185) — send modified profile
-5. `SetDevicePropValue` (0x1016, prop=0xD183, value=0) — trigger conversion
-6. Poll `GetObjectHandles` (0x1007) until result appears
-7. `GetObject` (0x1009) — download JPEG
-8. `DeleteObject` (0x100B) — clean up temp object
-9. `CloseSession` (0x1003)
+1. `OpenSession` (`0x1002`)
+2. `SendObjectInfo` (`0x900C`) + `SendObject2` (`0x900D`) - upload RAF via vendor commands
+3. `GetDevicePropValue` (`0x1015`, prop=`0xD185`) - read base conversion profile
+4. `SetDevicePropValue` (`0x1016`, prop=`0xD185`) - send patched profile
+5. `SetDevicePropValue` (`0x1016`, prop=`0xD183`, value=`0` for preview or `1` for full-res render) - trigger conversion
+6. Poll `GetObjectHandles` (`0x1007`) until result handle appears
+7. `GetThumb` (`0x100A`, thumbnail preview mode) or `GetObject` (`0x1009`, JPEG / TIFF8 / TIFF16 / HEIF)
+8. `DeleteObject` (`0x100B`) in `try/finally` - always clean up temp object
+9. `CloseSession` (`0x1003`)
 
 ### Preset Read/Write
 
 Camera presets (C1–C7) use standard PTP property operations:
-- `D18C` — slot selector (write 1–7 to switch active slot)
-- `D18D` — preset name (PTP string)
-- `D18E`–`D1A5` — 24 preset properties (film sim, tones, WB, effects, etc.)
-
-All read/write uses `GetDevicePropValue`/`SetDevicePropValue`. No vendor operations needed.
+- `D18C`: slot selector (write 1–7 to switch active slot)
+- `D18D`: preset name (PTP string)
+- `D18E`–`D1A5`: 24 preset properties (film sim, tones, WB, effects, etc.)
 
 ## D185 Profile Format
 
-The camera returns a **625-byte native profile** via property 0xD185. This is different from the 632-byte format documented by rawji.
-
-### Native field indices (confirmed on X100VI)
+The `0xD185` binary profile has a fixed `0x201` (513-byte) header containing `n_props` (`uint16` LE) and the UTF-16LE `IOPCode` string (e.g. `FA179502` for X-Processor 5), followed by up to 29 `uint32` LE parameters (629 bytes standard):
 
 ```
-[4]  ExposureBias     [8]  FilmSimulation   [9]  GrainEffect
-[6]  DynamicRange%    [10] ColorChrome      [11] SmoothSkin
-[13] WBShiftR         [14] WBShiftB         [15] WBColorTemp(K)
-[16] HighlightTone*10 [17] ShadowTone*10    [18] Color*10
-[19] Sharpness*10     [20] NoiseReduction   [25] CCFxBlue
-[27] Clarity*10
+[1]  FileType (JPEG/TIFF8/TIFF16/HEIF)  [2]  ImageSize      [3]  ImageQuality
+[4]  ExposureBias (1/3-stop millistops) [5]  DynamicRange%  [6]  WideDRange (DR-P)
+[7]  FilmSimulation                     [8]  GrainEffect    [9]  ColorChrome
+[10] WBShootCond (1=AsShot, 2=Override) [11] WhiteBalance   [12] WBShiftR
+[13] WBShiftB                           [14] WBColorTemp    [15] HighlightTone*10
+[16] ShadowTone*10                      [17] Color*10       [18] Sharpness*10
+[19] NoiseReduction (proprietary table) [20] LensModOpt     [21] ColorSpace (sRGB/AdobeRGB)
+[22] BlackImageTone (Mono WC*10)        [23] SmoothSkin     [24] CCFxBlue
+[25] MonochromaticRG (Mono MG*10)       [26] Clarity*10
 ```
 
-Tone parameters use *10 encoding (e.g., +1.5 → 15). Noise Reduction uses a proprietary non-linear encoding (see source code for lookup tables, pretty bizzare).
+- **Capture-DR Guard**: `getCapturedMaxDR()` reads the RAF's captured `DynamicRange`/`WideDRange` and clamps requested DR/DR-P so selecting DR400 or DR-P Strong on a DR100/200 RAW never causes ISP color corruption.
+- **X-Processor 5 Detection**: `(parseInt(iopCode, 16) & 0x00ffff00) === 0x00179500` unlocks `-4..+4` tones and `±18` Monochromatic WC/MG; older bodies clamp to `-2..+4` and `±9`.
+
+## Build, Test & PWA
+
+- `npm run dev`: local Vite dev server (port 5174)
+- `npm run build`: `tsc -b && vite build` (also generates `dist/sw.js` precaching the app shell and hashed assets via the `filmkit-sw` Vite plugin)
+- `npm test`: runs zero-dependency unit tests (`node --experimental-strip-types --test tests/*.test.ts`)
 
 ## Known Constraints
 
-- **Chromium-only.** WebUSB not supported in Firefox or Safari.
-- **HTTPS required.** WebUSB needs a secure context (localhost works for dev).
+- **Chromium-only.** WebUSB is not supported in Firefox or Safari.
+- **HTTPS required.** WebUSB needs a secure context (`localhost` works for local dev).
 - **User gesture required.** `navigator.usb.requestDevice()` must be called from a user click.
-- **Large transfers.** RAF files are 25–55 MB. Transferred over USB bulk in 512 KB chunks, it is what it is.
+- **Large transfers.** RAF files are 25–85 MB and 16-bit TIFF outputs can reach ~240 MB over USB bulk in 512 KB chunks.
