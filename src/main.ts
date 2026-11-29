@@ -42,35 +42,32 @@ import {
   type PresetUIValues,
 } from './profile/preset-translate.ts'
 import { parseTextPreset, FIELD_LABELS } from './parse-text-preset.ts'
-import { buildRecipeShareHash, parseRecipeUrlHash } from './preset-url.ts'
+import { parseRecipeUrlHash } from './preset-url.ts'
 import { PreviewCache } from './util/preview-cache.ts'
 import { parseJpegExif, formatExifSummary, type ExifSummary } from './util/exif.ts'
-import {
-  renderRecipeCard,
-  type RecipeCardBorder,
-  type RecipeCardOptions,
-  type RecipeCardTheme,
-} from './export/recipe-card.ts'
 import { extractRafThumbnail, isValidRafBuffer } from './util/raf-thumb.ts'
-import {
-  buildBackupFromStore,
-  deleteBackupSnapshot,
-  loadBackups,
-  parseBackupJson,
-  saveBackupSnapshot,
-  type FilmKitBackup,
-} from './backup-store.ts'
-import { RECIPE_CATALOG, type CuratedRecipe, type RecipeTag } from './recipes/catalog.ts'
-import {
-  addCustomRecipe,
-  deleteCustomRecipe,
-  loadCustomLibrary,
-  renameCustomRecipe,
-  saveCustomLibrary,
-  updateCustomRecipeValues,
-  type CustomRecipe,
-} from './recipes/custom-library.ts'
+import { buildBackupFromStore, parseBackupJson } from './backup-store.ts'
 import { runBatchConvert } from './batch.ts'
+import {
+  el,
+  downloadBlob,
+  downloadJsonFile,
+  isEditableTarget,
+  wireModalDismiss,
+  createDialogController,
+  createToastController,
+} from './ui/dom.ts'
+import {
+  DEFAULT_ZEBRA_HI,
+  DEFAULT_ZEBRA_LO,
+  renderHistogram,
+  renderZebraOverlay,
+} from './ui/image-analysis.ts'
+import { buildPreWriteDiffNode, grainLabel } from './ui/preset-diff.ts'
+import { initBackupPanel } from './ui/backup-panel.ts'
+import { initRecipeCardModal } from './ui/recipe-card-modal.ts'
+import { initRecipeLibraryModal } from './ui/recipe-library-modal.ts'
+import { initPwaUpdater } from './ui/pwa.ts'
 import {
   type PresetStore, type WorkingPreset,
   createStoreFromScan, createEmptyStore,
@@ -294,6 +291,7 @@ let recentFiles: RecentFile[] = []
 let store: PresetStore = createEmptyStore()
 let activeId: string | null = null
 let tryingRecipeName: string | null = null
+let capturedMaxDR: number | null = null
 let workingCopies: Map<string, WorkingPreset> = new Map()
 
 // Drag state — stores the preset ID being dragged
@@ -324,13 +322,8 @@ function hideLoading() {
 }
 
 // ==========================================================================
-// Dialog
+// Dialog & Toast
 // ==========================================================================
-
-interface DialogButton {
-  label: string
-  primary?: boolean
-}
 
 /** Build a DocumentFragment from plain strings and DOM Nodes (XSS-safe). */
 function dialogNodes(...parts: Array<string | Node>): DocumentFragment {
@@ -341,61 +334,13 @@ function dialogNodes(...parts: Array<string | Node>): DocumentFragment {
   return frag
 }
 
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  text?: string,
-  className?: string,
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag)
-  if (className) node.className = className
-  if (text !== undefined) node.textContent = text
-  return node
-}
-
-let dialogQueue: Promise<unknown> = Promise.resolve()
-
-/**
- * Show a reusable modal dialog (serialized via queue so concurrent dialogs never clobber).
- * Returns the index of the button clicked.
- */
-function showDialog(title: string, message: string | Node, buttons: DialogButton[]): Promise<number> {
-  const next = dialogQueue.then(() => new Promise<number>((resolve) => {
-    dialogTitle.textContent = title
-    if (message instanceof Node) {
-      dialogMessage.replaceChildren(message)
-    } else {
-      dialogMessage.textContent = message
-    }
-    dialogActions.replaceChildren()
-
-    let settled = false
-    const finish = (index: number) => {
-      if (settled) return
-      settled = true
-      document.removeEventListener('keydown', onKey)
-      dialogOverlay.classList.remove('visible')
-      resolve(index)
-    }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && dialogOverlay.classList.contains('visible')) {
-        e.preventDefault()
-        finish(0)
-      }
-    }
-
-    buttons.forEach((btn, i) => {
-      const btnEl = document.createElement('button')
-      btnEl.textContent = btn.label
-      if (btn.primary) btnEl.classList.add('primary')
-      btnEl.addEventListener('click', () => finish(i))
-      dialogActions.appendChild(btnEl)
-    })
-    document.addEventListener('keydown', onKey)
-    dialogOverlay.classList.add('visible')
-  }))
-  dialogQueue = next.catch(() => {})
-  return next
-}
+const { showDialog, promptTextDialog } = createDialogController(
+  dialogOverlay,
+  dialogTitle,
+  dialogMessage,
+  dialogActions,
+)
+const showToast = createToastController($('toast'))
 
 // ==========================================================================
 // Logging
@@ -521,25 +466,6 @@ function showResult(jpeg: Uint8Array): string {
   return url
 }
 
-function downloadBlob(blob: Blob, filename: string, revokeMs = 1000) {
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(url), revokeMs)
-}
-
-/** Returns true when keyboard event originated inside an editable text control. */
-function isEditableTarget(target: EventTarget | null, allowRange = false): boolean {
-  if (!(target instanceof HTMLElement)) return false
-  if (target.tagName === 'TEXTAREA' || target.tagName === 'SELECT') return true
-  if (target.tagName === 'INPUT') {
-    return allowRange ? (target as HTMLInputElement).type !== 'range' : true
-  }
-  return target.isContentEditable
-}
-
 /** Returns true if any modal overlay is currently visible. */
 function anyModalOpen(): boolean {
   return (
@@ -551,19 +477,6 @@ function anyModalOpen(): boolean {
     batchOverlay.classList.contains('visible') ||
     pasteOverlay.classList.contains('visible')
   )
-}
-
-/** Wire backdrop click, close button, and Escape key to close a modal overlay. */
-function wireModalDismiss(overlay: HTMLElement, closeBtn: HTMLElement, onClose: () => void) {
-  closeBtn.addEventListener('click', onClose)
-  overlay.addEventListener('click', (e) => {
-    if (e.target === overlay) onClose()
-  })
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && overlay.classList.contains('visible') && !dialogOverlay.classList.contains('visible')) {
-      onClose()
-    }
-  })
 }
 
 /** Lazily re-render unpatched baseProfile when previewMode changed since Original was captured. */
@@ -674,7 +587,8 @@ btnPinA.addEventListener('click', () => {
   }
   if (!lastResultBlob) return
   pinnedABlobUrl = URL.createObjectURL(lastResultBlob)
-  pinnedALabel = getDefaultRecipeCardName() || 'Recipe A'
+  const rawBase = rafFileName ? rafFileName.replace(/\.raf$/i, '') : ''
+  pinnedALabel = getDefaultRecipeCardName() || rawBase || 'Recipe A'
   btnPinA.classList.add('active')
   btnPinA.textContent = 'Pinned A'
   compareOriginal.textContent = 'Pinned A'
@@ -932,122 +846,15 @@ document.addEventListener('keyup', (e) => {
   if (e.key === '\\' && holdComparing) setHoldCompare(false)
 })
 
-// Live RGB + Luma histogram drawn from the displayed preview image
-const histScratch = document.createElement('canvas')
-function drawHistogram() {
-  if (!resultImg.naturalWidth || !resultImg.naturalHeight) return
-  histogramSection.hidden = false
-  const sw = Math.min(256, resultImg.naturalWidth)
-  const sh = Math.max(1, Math.round(resultImg.naturalHeight * (sw / resultImg.naturalWidth)))
-  histScratch.width = sw
-  histScratch.height = sh
-  const sctx = histScratch.getContext('2d', { willReadFrequently: true })
-  if (!sctx) return
-  sctx.drawImage(resultImg, 0, 0, sw, sh)
-  const data = sctx.getImageData(0, 0, sw, sh).data
-
-  const r = new Uint32Array(256)
-  const g = new Uint32Array(256)
-  const b = new Uint32Array(256)
-  const l = new Uint32Array(256)
-  for (let i = 0; i < data.length; i += 4) {
-    const rv = data[i], gv = data[i + 1], bv = data[i + 2]
-    r[rv]++
-    g[gv]++
-    b[bv]++
-    l[Math.round(0.299 * rv + 0.587 * gv + 0.114 * bv)]++
-  }
-
-  // Normalize excluding extreme 0/255 clipping bins so spikes don't flatten the curve
-  let peak = 1
-  for (let i = 2; i < 254; i++) {
-    if (r[i] > peak) peak = r[i]
-    if (g[i] > peak) peak = g[i]
-    if (b[i] > peak) peak = b[i]
-    if (l[i] > peak) peak = l[i]
-  }
-
-  const ctx = histogramCanvas.getContext('2d')!
-  const w = histogramCanvas.width
-  const h = histogramCanvas.height
-  ctx.clearRect(0, 0, w, h)
-  ctx.globalCompositeOperation = 'screen'
-
-  const drawChannel = (bins: Uint32Array, fill: string) => {
-    ctx.fillStyle = fill
-    ctx.beginPath()
-    ctx.moveTo(0, h)
-    for (let i = 0; i < 256; i++) {
-      const y = h - Math.min(1, bins[i] / peak) * (h - 2)
-      ctx.lineTo(i, y)
-    }
-    ctx.lineTo(w, h)
-    ctx.closePath()
-    ctx.fill()
-  }
-
-  drawChannel(r, 'rgba(220, 70, 70, 0.45)')
-  drawChannel(g, 'rgba(70, 200, 90, 0.45)')
-  drawChannel(b, 'rgba(75, 130, 230, 0.45)')
-  ctx.globalCompositeOperation = 'source-over'
-  ctx.strokeStyle = 'rgba(235, 235, 240, 0.65)'
-  ctx.lineWidth = 1
-  ctx.beginPath()
-  for (let i = 0; i < 256; i++) {
-    const y = h - Math.min(1, l[i] / peak) * (h - 2)
-    if (i === 0) ctx.moveTo(i, y)
-    else ctx.lineTo(i, y)
-  }
-  ctx.stroke()
-}
-
-// Highlight/Shadow Clipping Zebra overlay (J key)
-const DEFAULT_ZEBRA_HI = '#ff3b30'
-const DEFAULT_ZEBRA_LO = '#3b82f6'
+// Live RGB + Luma histogram & Highlight/Shadow Clipping Zebra overlay (J key)
 let zebraEnabled = false
 
-function parseHexRgb(hex: string, fallback: [number, number, number]): [number, number, number] {
-  const m = hex.match(/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i)
-  if (!m) return fallback
-  return [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)]
+function drawHistogram() {
+  renderHistogram(resultImg, histogramCanvas, histogramSection)
 }
 
 function drawZebraOverlay() {
-  if (!zebraEnabled || !resultImg.naturalWidth || !resultImg.naturalHeight) {
-    zebraCanvas.hidden = true
-    const zctx = zebraCanvas.getContext('2d')
-    if (zctx) zctx.clearRect(0, 0, zebraCanvas.width, zebraCanvas.height)
-    return
-  }
-  const sw = Math.min(512, resultImg.naturalWidth)
-  const sh = Math.max(1, Math.round(resultImg.naturalHeight * (sw / resultImg.naturalWidth)))
-  zebraCanvas.width = sw
-  zebraCanvas.height = sh
-  const zctx = zebraCanvas.getContext('2d', { willReadFrequently: true })
-  if (!zctx) return
-
-  zctx.drawImage(resultImg, 0, 0, sw, sh)
-  const imgData = zctx.getImageData(0, 0, sw, sh)
-  const d = imgData.data
-  const [hr, hg, hb] = parseHexRgb(zebraHiColorInput.value, [255, 59, 48])
-  const [lr, lg, lb] = parseHexRgb(zebraLoColorInput.value, [59, 130, 246])
-
-  for (let y = 0; y < sh; y++) {
-    for (let x = 0; x < sw; x++) {
-      const i = (y * sw + x) * 4
-      const rv = d[i], gv = d[i + 1], bv = d[i + 2]
-      const stripe = ((x + y) % 6) < 3
-      if (rv >= 253 && gv >= 253 && bv >= 253) {
-        d[i] = hr; d[i + 1] = hg; d[i + 2] = hb; d[i + 3] = stripe ? 215 : 95
-      } else if (rv <= 2 && gv <= 2 && bv <= 2) {
-        d[i] = lr; d[i + 1] = lg; d[i + 2] = lb; d[i + 3] = stripe ? 215 : 95
-      } else {
-        d[i + 3] = 0
-      }
-    }
-  }
-  zctx.putImageData(imgData, 0, 0)
-  zebraCanvas.hidden = false
+  renderZebraOverlay(resultImg, zebraCanvas, zebraEnabled, zebraHiColorInput.value, zebraLoColorInput.value)
 }
 
 function toggleZebra() {
@@ -1634,23 +1441,6 @@ btnClearHistory.addEventListener('click', async () => {
   log('Cleared history, culling flags, and preview cache')
 })
 
-btnClearCustomRecipes.addEventListener('click', async () => {
-  if (customLibrary.length === 0) {
-    await showDialog('Custom Recipes', 'Your Custom Recipe Library is already empty.', [{ label: 'OK', primary: true }])
-    return
-  }
-  const choice = await showDialog(
-    'Clear Custom Recipes',
-    `Remove all ${customLibrary.length} custom recipe(s) from the Recipe Library? Built-in recipes, Local Presets, and Camera Backups will be preserved.`,
-    [{ label: 'Cancel' }, { label: 'Clear', primary: true }],
-  )
-  if (choice !== 1) return
-  customLibrary = []
-  saveCustomLibrary(customLibrary)
-  renderRecipeGrid()
-  log('Cleared Custom Recipe Library')
-})
-
 btnResetSettings.addEventListener('click', async () => {
   const choice = await showDialog(
     'Reset Settings',
@@ -1676,121 +1466,30 @@ function openSettingsModal() {
   settingsOverlay.classList.add('visible')
 }
 
-async function restoreBackup(backup: FilmKitBackup) {
-  let addedLocals = 0
-  for (const lp of backup.localPresets) {
-    if (!hasLocalDuplicate(store, lp.name, lp.values, workingCopies)) {
-      addLocalPreset(store, lp.name, lp.values)
-      addedLocals++
-    }
-  }
-  if (addedLocals > 0) flushSaveLocal()
-
-  let stagedSlots = 0
-  const hasSlots = backup.slots.some(Boolean)
-  if (hasSlots && store.slotCount > 0) {
-    const choice = await showDialog(
-      'Restore Camera Slots',
-      `Stage ${backup.slots.filter(Boolean).length} slot(s) from "${backup.name}" into C1\u2013C${store.slotCount}? `
-      + 'Changes will be staged as unsaved until you click "Save Presets in Camera".',
-      [{ label: 'Local Only' }, { label: 'Stage Slots', primary: true }],
-    )
-    if (choice === 1) {
-      for (let i = 0; i < Math.min(backup.slots.length, store.slotCount); i++) {
-        const entry = backup.slots[i]
-        const slotId = store.slotMap[i]
-        if (!entry || !slotId) continue
-        workingCopies.set(slotId, { name: entry.name, values: { ...entry.values } })
-        stagedSlots++
-      }
-      if (activeId && workingCopies.has(activeId)) {
-        const wc = workingCopies.get(activeId)!
-        applyToUI(wc.name, wc.values)
-      }
-    }
-  }
-
-  renderPresetList()
-  updatePresetBar()
-  log(`Restored backup "${backup.name}": ${addedLocals} local(s) added, ${stagedSlots} slot(s) staged`)
-  await showDialog(
-    'Backup Restored',
-    `Added ${addedLocals} local preset(s)` + (stagedSlots ? ` and staged ${stagedSlots} camera slot(s) for review.` : '.'),
-    [{ label: 'OK', primary: true }],
-  )
-}
-
-function renderBackupList() {
-  backupListEl.replaceChildren()
-  const backups = loadBackups()
-  if (backups.length === 0) {
-    backupListEl.appendChild(el('div', 'No snapshots saved in this browser yet.', 'backup-empty'))
-    return
-  }
-  for (const bk of backups) {
-    const row = el('div', undefined, 'backup-row')
-    const meta = el('div', undefined, 'backup-meta')
-    meta.appendChild(el('div', bk.name, 'backup-name'))
-    const slotCount = bk.slots.filter(Boolean).length
-    const dateLabel = bk.createdAt.slice(0, 16).replace('T', ' ')
-    meta.appendChild(el('div', `${dateLabel} · ${slotCount} slots · ${bk.localPresets.length} local`, 'backup-sub'))
-    row.appendChild(meta)
-
-    const restoreBtn = el('button', 'Restore', 'log-btn')
-    restoreBtn.addEventListener('click', () => { closeSettingsModal(); restoreBackup(bk) })
-    row.appendChild(restoreBtn)
-
-    const delBtn = el('button', '\u00d7', 'log-btn')
-    delBtn.title = 'Delete snapshot'
-    delBtn.addEventListener('click', () => {
-      deleteBackupSnapshot(bk.id)
-      renderBackupList()
-    })
-    row.appendChild(delBtn)
-    backupListEl.appendChild(row)
-  }
-}
-
-btnSnapshotBackup.addEventListener('click', () => {
-  const bk = buildBackupFromStore(store, workingCopies, camera?.modelName)
-  saveBackupSnapshot(bk)
-  renderBackupList()
-  log(`Saved browser snapshot: "${bk.name}"`)
+const { renderBackupList, restoreBackup } = initBackupPanel({
+  backupListEl,
+  btnSnapshotBackup,
+  btnExportBackup,
+  btnImportBackup,
+  getStore: () => store,
+  getWorkingCopies: () => workingCopies,
+  getActiveId: () => activeId,
+  getCameraModel: () => camera?.modelName,
+  closeSettingsModal,
+  applyToUI: (name, values) => applyToUI(name, values),
+  flushSaveLocal,
+  renderPresetList,
+  updatePresetBar,
+  showDialog,
+  log,
 })
 
-btnExportBackup.addEventListener('click', () => {
-  const bk = buildBackupFromStore(store, workingCopies, camera?.modelName)
-  const safe = (bk.cameraModel || 'filmkit').replace(/[^a-zA-Z0-9_\-]/g, '_')
-  downloadJsonFile(`${safe}_backup_${bk.createdAt.slice(0, 10)}.filmkit-backup.json`, bk)
-  log(`Exported full backup: "${bk.name}"`)
-})
-
-btnImportBackup.addEventListener('click', () => {
-  const input = document.createElement('input')
-  input.type = 'file'
-  input.accept = '.json,.filmkit-backup.json'
-  input.addEventListener('change', async () => {
-    const file = input.files?.[0]
-    if (!file) return
-    try {
-      const parsed = parseBackupJson(JSON.parse(await file.text()))
-      if (!parsed) {
-        await showDialog('Invalid Backup', 'File is not a valid FilmKit backup (.filmkit-backup.json).', [{ label: 'OK', primary: true }])
-        return
-      }
-      closeSettingsModal()
-      await restoreBackup(parsed)
-    } catch {
-      await showDialog('Invalid Backup', 'Failed to parse backup JSON file.', [{ label: 'OK', primary: true }])
-    }
-  })
-  input.click()
-})
 function closeSettingsModal() {
   settingsOverlay.classList.remove('visible')
 }
 btnSettings.addEventListener('click', openSettingsModal)
 outputSummaryPill.addEventListener('click', openSettingsModal)
+
 function getDefaultRecipeCardName(): string {
   if (!activeId) return tryingRecipeName ?? ''
   const activePreset = store.presets.get(activeId)
@@ -1801,152 +1500,35 @@ function getDefaultRecipeCardName(): string {
   return raw
 }
 
-function getRecipeCardOptions(): RecipeCardOptions {
-  return {
-    theme: (cardThemeSelect.value as RecipeCardTheme) || 'light',
-    border: (cardBorderSelect.value as RecipeCardBorder) || 'polaroid',
-    font: cardFontSelect.value || 'auto',
-    caption: cardCaptionInput.value,
-    values: getCurrentUIValues(),
-    exif: lastParsedExif,
-    showFilmSim: cardShowSim.checked,
-    showSettings: cardShowSettings.checked,
-    showExif: cardShowExif.checked,
-    showCameraLens: cardShowCamera.checked,
-  }
-}
-
-function updateRecipeCardPreview() {
-  if (!recipeCardOverlay.classList.contains('visible')) return
-  renderRecipeCard(recipeCardCanvas, resultImg, getRecipeCardOptions(), 900)
-}
-
-function openRecipeCardModal() {
-  if (!resultBlobUrl || !resultImg.naturalWidth) return
-  cardCaptionInput.value = rafFileName ? rafFileName.replace(/\.raf$/i, '') : ''
-  recipeCardOverlay.classList.add('visible')
-  updateRecipeCardPreview()
-}
-
-function closeRecipeCardModal() {
-  recipeCardOverlay.classList.remove('visible')
-}
-
-btnRecipeCard.addEventListener('click', openRecipeCardModal)
-wireModalDismiss(recipeCardOverlay, recipeCardClose, closeRecipeCardModal)
-
-for (const ctrl of [cardThemeSelect, cardBorderSelect, cardFontSelect, cardShowSim, cardShowSettings, cardShowExif, cardShowCamera]) {
-  ctrl.addEventListener('change', updateRecipeCardPreview)
-}
-cardCaptionInput.addEventListener('input', updateRecipeCardPreview)
-
-type LocalFontEntry = { family: string }
-type QueryLocalFontsFn = () => Promise<LocalFontEntry[]>
-
-if (typeof (window as unknown as { queryLocalFonts?: QueryLocalFontsFn }).queryLocalFonts !== 'function') {
-  cardLoadFontsBtn.hidden = true
-}
-
-let localFontsLoaded = false
-cardLoadFontsBtn.addEventListener('click', async () => {
-  const query = (window as unknown as { queryLocalFonts?: QueryLocalFontsFn }).queryLocalFonts
-  if (typeof query !== 'function') return
-  cardLoadFontsBtn.disabled = true
-  try {
-    const fonts = await query()
-    const families = Array.from(new Set(fonts.map(f => f.family).filter(Boolean))).sort((a, b) => a.localeCompare(b))
-    if (families.length === 0) {
-      showToast('No local fonts found')
-      return
-    }
-    const existingGroup = cardFontSelect.querySelector('optgroup[data-local="1"]')
-    if (existingGroup) existingGroup.remove()
-    const group = document.createElement('optgroup')
-    group.label = 'Local Fonts'
-    group.dataset.local = '1'
-    for (const fam of families) {
-      const opt = document.createElement('option')
-      opt.value = fam
-      opt.textContent = fam
-      group.appendChild(opt)
-    }
-    cardFontSelect.appendChild(group)
-    localFontsLoaded = true
-    cardLoadFontsBtn.textContent = `Local (${families.length})`
-    showToast(`Loaded ${families.length} local fonts`)
-  } catch (err) {
-    log(`Local font access failed: ${err}`)
-    showToast('Local font permission denied')
-  } finally {
-    cardLoadFontsBtn.disabled = localFontsLoaded
-  }
-})
-
-function loadImageFromBlob(blob: Blob): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(blob)
-    const img = new Image()
-    img.onload = () => { URL.revokeObjectURL(url); resolve(img) }
-    img.onerror = (err) => { URL.revokeObjectURL(url); reject(err) }
-    img.src = url
-  })
-}
-
-cardDownloadBtn.addEventListener('click', async () => {
-  if (!resultImg.naturalWidth) return
-  const prevLabel = cardDownloadBtn.textContent
-  cardDownloadBtn.disabled = true
-  try {
-    let sourceImg = resultImg
-    const fmt = parseInt(outputFormatSelect.value) || FileType.JPEG
-    const isJpegFmt = fmt === FileType.JPEG
-    const effectiveQuality = isJpegFmt
-      ? (parseInt(outputQualitySelect.value) || ImageQuality.Fine)
-      : ImageQuality.Fine
-    // Render full-resolution JPEG on-camera at the user's Render Size / Quality / ColorSpace
-    if (camera?.connected && camera.rafLoaded) {
-      const jpegOverrides: Partial<ConversionParams> = {
-        fileType: FileType.JPEG,
-        imageSize: parseInt(outputSizeSelect.value) || ImageSize.L_3x2,
-        imageQuality: effectiveQuality,
-        colorSpace: parseInt(outputColorSpaceSelect.value) || ColorSpace.sRGB,
-      }
-      cardDownloadBtn.textContent = 'Rendering full-res...'
-      const fullBytes = await camera.reconvert(
-        (base) => patchProfile(base, { ...getSettings(), ...jpegOverrides }),
-        { fullResolution: true, thumbnail: false, timeoutMs: 60_000, cancellable: false },
-      )
-      const fullBlob = new Blob([fullBytes as Uint8Array<ArrayBuffer>], { type: 'image/jpeg' })
-      sourceImg = await loadImageFromBlob(fullBlob)
-    }
-
-    // Match Fuji's high in-camera JPEG retention (0.985 for Fine, 0.94 for Normal)
-    const canvasQuality = effectiveQuality === ImageQuality.Normal ? 0.94 : 0.985
-    const opts = getRecipeCardOptions()
-    const renderCardBlob = (maxW: number) => new Promise<Blob | null>((resolve) => {
-      const outCanvas = document.createElement('canvas')
-      renderRecipeCard(outCanvas, sourceImg, opts, maxW)
-      outCanvas.toBlob((blob) => resolve(blob), 'image/jpeg', canvasQuality)
-    })
-    let blob = await renderCardBlob(Number.POSITIVE_INFINITY)
-    if (!blob) {
-      // Fallback for mobile / low-RAM canvas size limits
-      blob = await renderCardBlob(3840)
-    }
-    if (blob) {
-      const base = (rafFileName || 'photo').replace(/\.raf$/i, '')
-      downloadBlob(blob, `${base}-card.jpg`)
-      showToast('Card downloaded')
-    } else {
-      showToast('Card render failed')
-    }
-  } catch (err) {
-    log(`Card render error: ${err}`)
-    showToast('Card render failed')
-  } finally {
-    cardDownloadBtn.textContent = prevLabel
-    cardDownloadBtn.disabled = false
-  }
+initRecipeCardModal({
+  openBtn: btnRecipeCard,
+  overlay: recipeCardOverlay,
+  closeBtn: recipeCardClose,
+  dialogOverlay,
+  canvas: recipeCardCanvas,
+  resultImg,
+  themeSelect: cardThemeSelect,
+  borderSelect: cardBorderSelect,
+  fontSelect: cardFontSelect,
+  loadFontsBtn: cardLoadFontsBtn,
+  captionInput: cardCaptionInput,
+  showSim: cardShowSim,
+  showSettings: cardShowSettings,
+  showExif: cardShowExif,
+  showCamera: cardShowCamera,
+  downloadBtn: cardDownloadBtn,
+  outputFormatSelect,
+  outputSizeSelect,
+  outputQualitySelect,
+  outputColorSpaceSelect,
+  getCamera: () => camera,
+  getResultBlobUrl: () => resultBlobUrl,
+  getRafFileName: () => rafFileName,
+  getCurrentUIValues,
+  getSettings,
+  getLastParsedExif: () => lastParsedExif,
+  showToast,
+  log,
 })
 
 function openShortcutsModal() {
@@ -1956,7 +1538,7 @@ function closeShortcutsModal() {
   shortcutsOverlay.classList.remove('visible')
 }
 btnShortcuts.addEventListener('click', openShortcutsModal)
-wireModalDismiss(shortcutsOverlay, shortcutsClose, closeShortcutsModal)
+wireModalDismiss(shortcutsOverlay, shortcutsClose, dialogOverlay, closeShortcutsModal)
 
 // ? opens/closes shortcut cheat sheet; Ctrl/Cmd+S triggers full Render & Download
 document.addEventListener('keydown', (e) => {
@@ -1980,319 +1562,42 @@ document.addEventListener('keydown', (e) => {
   }
 })
 
-wireModalDismiss(settingsOverlay, settingsClose, closeSettingsModal)
-wireModalDismiss(recipeOverlay, recipeClose, closeRecipeLibrary)
+wireModalDismiss(settingsOverlay, settingsClose, dialogOverlay, closeSettingsModal)
 
-// Recipe Library modal (Curated + Custom Library)
-let activeRecipeTag: 'all' | 'custom' | RecipeTag = 'all'
-let customLibrary: CustomRecipe[] = loadCustomLibrary()
-
-for (const [val, label] of Object.entries(FilmSimLabels)) {
-  const opt = document.createElement('option')
-  opt.value = val
-  opt.textContent = label
-  recipeSimFilter.appendChild(opt)
-}
-
-function openRecipeLibrary() {
-  renderRecipeGrid()
-  recipeOverlay.classList.add('visible')
-  recipeSearchInput.focus()
-}
-
-function closeRecipeLibrary() {
-  recipeOverlay.classList.remove('visible')
-}
-
-async function promptTextDialog(title: string, label: string, initialValue = ''): Promise<string | null> {
-  const wrap = el('div', undefined, 'settings-grid')
-  const ctrl = el('div', undefined, 'control')
-  ctrl.appendChild(el('label', label))
-  const input = document.createElement('input')
-  input.type = 'text'
-  input.className = 'paste-name-input'
-  input.value = initialValue
-  input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault()
-      const primary = dialogActions.querySelector<HTMLButtonElement>('button.primary')
-      primary?.click()
-    }
-  })
-  ctrl.appendChild(input)
-  wrap.appendChild(ctrl)
-  setTimeout(() => { input.focus(); input.select() }, 30)
-  const choice = await showDialog(title, wrap, [{ label: 'Cancel' }, { label: 'Save', primary: true }])
-  if (choice !== 1) return null
-  const trimmed = input.value.trim()
-  return trimmed || null
-}
-
-btnSaveToLibrary.addEventListener('click', async () => {
-  const defaultName = getDefaultRecipeCardName() || 'My Recipe'
-  const name = await promptTextDialog('Save to Custom Library', 'Recipe name', defaultName)
-  if (!name) return
-  const res = addCustomRecipe(customLibrary, name, getCurrentUIValues())
-  customLibrary = res.items
-  saveCustomLibrary(customLibrary)
-  renderRecipeGrid()
-  showToast(res.duplicate ? `"${res.recipe.name}" already in Library` : `Saved "${res.recipe.name}" to Library`)
-})
-
-recipeSearchInput.addEventListener('input', renderRecipeGrid)
-recipeSimFilter.addEventListener('change', renderRecipeGrid)
-recipeChipsEl.addEventListener('click', (e) => {
-  const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('.recipe-chip')
-  if (!btn) return
-  activeRecipeTag = (btn.dataset.tag ?? 'all') as 'all' | 'custom' | RecipeTag
-  recipeChipsEl.querySelectorAll('.recipe-chip').forEach(c => c.classList.toggle('active', c === btn))
-  renderRecipeGrid()
-})
-
-function sendRecipeToSlot(recipe: { name: string; values: Readonly<PresetUIValues> }, slotIndex: number) {
-  const slotId = store.slotMap[slotIndex]
-  if (!slotId) return
-  workingCopies.set(slotId, { name: recipe.name, values: { ...recipe.values } })
-  selectPreset(slotId, true)
-  renderPresetList()
-  updatePresetBar()
-  log(`Staged "${recipe.name}" in C${slotIndex + 1} (click Save Presets in Camera to write)`)
-}
-
-function copyRecipeUrlToClipboard(name: string, values: Readonly<PresetUIValues>, notifyDialog = false) {
-  const url = `${location.origin}${location.pathname}${buildRecipeShareHash(name, values)}`
-  navigator.clipboard.writeText(url).then(() => {
-    log(`Link copied for "${name}"`)
-    if (notifyDialog) {
-      showDialog('Link Copied', `Shareable link for "${name}" copied to clipboard.`, [{ label: 'OK', primary: true }])
-    } else {
-      showToast(`Link copied for "${name}"`)
-    }
-  }).catch(() => {
-    log('Failed to copy link to clipboard')
-  })
-}
-
-function appendSlotSelect(actions: HTMLElement, recipe: { name: string; values: Readonly<PresetUIValues> }) {
-  if (store.slotCount <= 0) return
-  const slotSel = el('select', undefined, 'recipe-slot-select')
-  const placeholder = el('option', 'Slot\u2026')
-  placeholder.value = ''
-  slotSel.appendChild(placeholder)
-  for (let i = 0; i < store.slotCount; i++) {
-    const opt = el('option', `C${i + 1}`)
-    opt.value = String(i)
-    slotSel.appendChild(opt)
-  }
-  slotSel.addEventListener('change', () => {
-    if (!slotSel.value) return
-    sendRecipeToSlot(recipe, parseInt(slotSel.value))
-    slotSel.value = ''
-    closeRecipeLibrary()
-  })
-  actions.appendChild(slotSel)
-}
-
-function renderCustomRecipeCard(rec: CustomRecipe): HTMLElement {
-  const card = el('div', undefined, 'recipe-card')
-  const head = el('div', undefined, 'recipe-card-head')
-  head.appendChild(el('div', rec.name, 'recipe-card-title'))
-  head.appendChild(el('span', 'Custom', 'recipe-badge recipe-badge-custom'))
-  card.appendChild(head)
-
-  const simLabel = FilmSimLabels[rec.values.filmSimulation] ?? 'Film Sim'
-  const meta = el('div', `${simLabel} · Custom Library`, 'recipe-card-meta')
-  card.appendChild(meta)
-
-  const actions = el('div', undefined, 'recipe-card-actions')
-
-  const tryBtn = el('button', 'Try', 'primary')
-  tryBtn.addEventListener('click', () => {
+const recipeLibrary = initRecipeLibraryModal({
+  overlay: recipeOverlay,
+  closeBtn: recipeClose,
+  dialogOverlay,
+  saveToLibraryBtn: btnSaveToLibrary,
+  clearCustomBtn: btnClearCustomRecipes,
+  searchInput: recipeSearchInput,
+  simFilter: recipeSimFilter,
+  chipsEl: recipeChipsEl,
+  gridEl: recipeGridEl,
+  getStore: () => store,
+  getWorkingCopies: () => workingCopies,
+  getCurrentUIValues,
+  getDefaultRecipeName: getDefaultRecipeCardName,
+  tryRecipe: (name, values, isCustom) => {
     activeId = null
-    tryingRecipeName = rec.name
-    applyToUI(rec.name, rec.values)
+    tryingRecipeName = name
+    applyToUI(name, values)
     updateDRConstraints()
     renderPresetList()
     updatePresetBar()
     pushHistory(getCurrentUIValues())
     schedulePreview()
-    closeRecipeLibrary()
-    log(`Trying custom recipe "${rec.name}"`)
-  })
-  actions.appendChild(tryBtn)
-
-  const addBtn = el('button', '+ Local')
-  addBtn.addEventListener('click', () => {
-    if (hasLocalDuplicate(store, rec.name, rec.values, workingCopies)) {
-      showToast(`"${rec.name}" is already in Local presets`)
-      return
-    }
-    const id = addLocalPreset(store, rec.name, rec.values)
-    flushSaveLocal()
-    selectPreset(id)
-    closeRecipeLibrary()
-    log(`Added "${rec.name}" to Local presets`)
-  })
-  actions.appendChild(addBtn)
-
-  appendSlotSelect(actions, rec)
-
-  actions.appendChild(el('div', undefined, 'recipe-card-actions-break'))
-
-  const shareBtn = el('button', 'Share')
-  shareBtn.addEventListener('click', () => copyRecipeUrlToClipboard(rec.name, rec.values, false))
-  actions.appendChild(shareBtn)
-
-  const renameBtn = el('button', 'Rename')
-  renameBtn.addEventListener('click', async () => {
-    const next = await promptTextDialog('Rename Recipe', 'New name', rec.name)
-    if (!next || next === rec.name) return
-    customLibrary = renameCustomRecipe(customLibrary, rec.id, next)
-    saveCustomLibrary(customLibrary)
-    renderRecipeGrid()
-    showToast(`Renamed to "${next}"`)
-  })
-  actions.appendChild(renameBtn)
-
-  const updateBtn = el('button', 'Update')
-  updateBtn.title = 'Overwrite with current UI settings'
-  updateBtn.addEventListener('click', async () => {
-    const choice = await showDialog(
-      'Update Custom Recipe',
-      `Update "${rec.name}" with the current UI settings?`,
-      [{ label: 'Cancel' }, { label: 'Update', primary: true }],
-    )
-    if (choice !== 1) return
-    customLibrary = updateCustomRecipeValues(customLibrary, rec.id, getCurrentUIValues())
-    saveCustomLibrary(customLibrary)
-    renderRecipeGrid()
-    showToast(`Updated "${rec.name}"`)
-  })
-  actions.appendChild(updateBtn)
-
-  const delBtn = el('button', 'Delete', 'recipe-delete-btn')
-  delBtn.addEventListener('click', async () => {
-    const choice = await showDialog(
-      'Delete Custom Recipe',
-      `Delete "${rec.name}" from your Custom Library?`,
-      [{ label: 'Cancel' }, { label: 'Delete', primary: true }],
-    )
-    if (choice !== 1) return
-    customLibrary = deleteCustomRecipe(customLibrary, rec.id)
-    saveCustomLibrary(customLibrary)
-    renderRecipeGrid()
-    showToast(`Deleted "${rec.name}"`)
-  })
-  actions.appendChild(delBtn)
-
-  card.appendChild(actions)
-  return card
-}
-
-function renderRecipeGrid() {
-  recipeGridEl.replaceChildren()
-  const q = recipeSearchInput.value.trim().toLowerCase()
-  const simVal = recipeSimFilter.value ? parseInt(recipeSimFilter.value) : null
-
-  const filteredCustom = (activeRecipeTag === 'all' || activeRecipeTag === 'custom')
-    ? customLibrary.filter((rec) => {
-        if (simVal !== null && rec.values.filmSimulation !== simVal) return false
-        if (q) {
-          const simName = (FilmSimLabels[rec.values.filmSimulation] ?? '').toLowerCase()
-          if (!`${rec.name} ${simName} custom`.toLowerCase().includes(q)) return false
-        }
-        return true
-      })
-    : []
-
-  const filteredCurated: CuratedRecipe[] = activeRecipeTag === 'custom'
-    ? []
-    : RECIPE_CATALOG.filter((rec) => {
-        if (activeRecipeTag !== 'all' && !rec.tags.includes(activeRecipeTag as RecipeTag)) return false
-        if (simVal !== null && rec.values.filmSimulation !== simVal) return false
-        if (q) {
-          const simName = (FilmSimLabels[rec.values.filmSimulation] ?? '').toLowerCase()
-          const hay = `${rec.name} ${rec.author} ${simName} ${rec.notes ?? ''} ${rec.sensor}`.toLowerCase()
-          if (!hay.includes(q)) return false
-        }
-        return true
-      })
-
-  if (filteredCustom.length === 0 && filteredCurated.length === 0) {
-    const emptyMsg = activeRecipeTag === 'custom'
-      ? 'No custom recipes yet. Click "Save Current to Library" or open a shared #recipe link.'
-      : 'No matching recipes.'
-    recipeGridEl.appendChild(el('div', emptyMsg, 'backup-empty'))
-    return
-  }
-
-  for (const rec of filteredCustom) {
-    recipeGridEl.appendChild(renderCustomRecipeCard(rec))
-  }
-
-  for (const rec of filteredCurated) {
-    const card = el('div', undefined, 'recipe-card')
-    const head = el('div', undefined, 'recipe-card-head')
-    head.appendChild(el('div', rec.name, 'recipe-card-title'))
-    head.appendChild(el('span', rec.sensor, 'recipe-badge'))
-    card.appendChild(head)
-
-    const meta = el('div', undefined, 'recipe-card-meta')
-    const simLabel = FilmSimLabels[rec.values.filmSimulation] ?? 'Film Sim'
-    meta.append(document.createTextNode(`${simLabel} · by `))
-    if (rec.sourceUrl) {
-      const a = el('a', rec.author)
-      a.href = rec.sourceUrl
-      a.target = '_blank'
-      a.rel = 'noopener'
-      meta.appendChild(a)
-    } else {
-      meta.append(document.createTextNode(rec.author))
-    }
-    card.appendChild(meta)
-
-    if (rec.notes) {
-      card.appendChild(el('div', rec.notes, 'recipe-card-notes'))
-    }
-
-    const actions = el('div', undefined, 'recipe-card-actions')
-
-    const tryBtn = el('button', 'Try', 'primary')
-    tryBtn.addEventListener('click', () => {
-      // Switch to an unslotted temporary preview so active Camera/Local presets are never mutated
-      activeId = null
-      tryingRecipeName = rec.name
-      applyToUI(rec.name, rec.values)
-      updateDRConstraints()
-      renderPresetList()
-      updatePresetBar()
-      pushHistory(getCurrentUIValues())
-      schedulePreview()
-      closeRecipeLibrary()
-      log(`Trying recipe "${rec.name}"`)
-    })
-    actions.appendChild(tryBtn)
-
-    const addBtn = el('button', '+ Local')
-    addBtn.addEventListener('click', () => {
-      if (hasLocalDuplicate(store, rec.name, rec.values, workingCopies)) {
-        log(`"${rec.name}" is already in Local presets`)
-        return
-      }
-      const id = addLocalPreset(store, rec.name, rec.values)
-      flushSaveLocal()
-      selectPreset(id)
-      closeRecipeLibrary()
-      log(`Added "${rec.name}" to Local presets`)
-    })
-    actions.appendChild(addBtn)
-
-    appendSlotSelect(actions, rec)
-
-    card.appendChild(actions)
-    recipeGridEl.appendChild(card)
-  }
-}
+    log(isCustom ? `Trying custom recipe "${name}"` : `Trying recipe "${name}"`)
+  },
+  selectPreset,
+  flushSaveLocal,
+  renderPresetList,
+  updatePresetBar,
+  showDialog,
+  promptTextDialog,
+  showToast,
+  log,
+})
 
 previewModeSelect.addEventListener('change', () => {
   savePrefs()
@@ -2448,8 +1753,6 @@ function updateDRPControls() {
   sliders.highlights.input.disabled = active
   sliders.shadows.input.disabled = active
 }
-
-let capturedMaxDR: number | null = null
 
 /**
  * Constrain Dynamic Range and D-Range Priority options to the loaded RAF's
@@ -2734,7 +2037,7 @@ function makePresetActions(): HTMLElement {
   libBtn.className = 'preset-add-btn'
   libBtn.textContent = 'Library'
   libBtn.title = 'Browse curated Fujifilm recipes'
-  libBtn.addEventListener('click', openRecipeLibrary)
+  libBtn.addEventListener('click', () => recipeLibrary.open())
   topRow.appendChild(libBtn)
 
   wrap.appendChild(topRow)
@@ -2956,15 +2259,6 @@ function deleteLocalPreset(id: string) {
 // Preset file import/export (.filmkit / .json)
 // ==========================================================================
 
-/** Build a human-readable label for a grain effect combined value. */
-function grainLabel(combined: number): string {
-  if (combined === 0) return 'Off'
-  const strength = GrainStrengthLabels[combined & 0xFF]
-  const size = GrainSizeLabels[(combined >> 8) & 0xFF]
-  if (!strength) return `Unknown (${combined})`
-  return `${strength} ${size ?? 'Small'}`
-}
-
 /** Export the currently active preset to a .filmkit file. */
 function exportPreset() {
   if (!activeId) return
@@ -3018,7 +2312,7 @@ function copyShareLink() {
   const values = wc?.values ?? preset?.values
   if (!values) return
 
-  copyRecipeUrlToClipboard(name, values, true)
+  recipeLibrary.copyRecipeUrlToClipboard(name, values, true)
 }
 
 /**
@@ -3046,11 +2340,6 @@ function importFromJSON(
   if (select) selectPreset(id)
   log(`Imported preset: "${name}"`)
   return { name, id }
-}
-
-/** Trigger a JSON file download with deferred ObjectURL cleanup. */
-function downloadJsonFile(filename: string, payload: unknown) {
-  downloadBlob(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }), filename)
 }
 
 /** Export all camera C1–C7 slots as a single .filmkit-backup.json bundle. */
@@ -3979,77 +3268,6 @@ btnRevertPreset.addEventListener('click', () => {
   schedulePreview()
 })
 
-const DIFF_FIELDS: Array<{ key: keyof PresetUIValues; label: string; fmt?: (v: number) => string }> = [
-  { key: 'filmSimulation', label: 'Film Sim', fmt: v => FilmSimLabels[v] ?? String(v) },
-  { key: 'dynamicRange', label: 'DR', fmt: v => DynRangeLabels[v] ?? 'Auto' },
-  { key: 'dRangePriority', label: 'DR-P', fmt: v => DRangePriorityLabels[v] ?? String(v) },
-  { key: 'grainEffect', label: 'Grain', fmt: v => grainLabel(v) },
-  { key: 'colorChrome', label: 'Color Chrome', fmt: v => ColorChromeLabels[v] ?? String(v) },
-  { key: 'colorChromeFxBlue', label: 'FX Blue', fmt: v => ColorChromeFxBlueLabels[v] ?? String(v) },
-  { key: 'smoothSkin', label: 'Smooth Skin', fmt: v => SmoothSkinLabels[v] ?? String(v) },
-  { key: 'whiteBalance', label: 'WB', fmt: v => WBModeLabels[v] ?? String(v) },
-  { key: 'wbColorTemp', label: 'Kelvin', fmt: v => `${v}K` },
-  { key: 'wbShiftR', label: 'WB R', fmt: v => (v > 0 ? `+${v}` : String(v)) },
-  { key: 'wbShiftB', label: 'WB B', fmt: v => (v > 0 ? `+${v}` : String(v)) },
-  { key: 'highlightTone', label: 'Highlights', fmt: v => (v > 0 ? `+${v}` : String(v)) },
-  { key: 'shadowTone', label: 'Shadows', fmt: v => (v > 0 ? `+${v}` : String(v)) },
-  { key: 'color', label: 'Color', fmt: v => (v > 0 ? `+${v}` : String(v)) },
-  { key: 'monoWC', label: 'Mono WC', fmt: v => (v > 0 ? `+${v}` : String(v)) },
-  { key: 'monoMG', label: 'Mono MG', fmt: v => (v > 0 ? `+${v}` : String(v)) },
-  { key: 'sharpness', label: 'Sharpness', fmt: v => (v > 0 ? `+${v}` : String(v)) },
-  { key: 'noiseReduction', label: 'NR', fmt: v => (v > 0 ? `+${v}` : String(v)) },
-  { key: 'clarity', label: 'Clarity', fmt: v => (v > 0 ? `+${v}` : String(v)) },
-  { key: 'exposure', label: 'Exposure', fmt: v => (v > 0 ? `+${v.toFixed(1)}` : v.toFixed(1)) },
-]
-
-function buildPreWriteDiffNode(dirtySlots: number[]): Node {
-  const frag = document.createDocumentFragment()
-  const slotNames = dirtySlots.map(i => `C${i + 1}`).join(', ')
-  frag.append(el('div', `Write changes to ${slotNames}? This will overwrite the current presets on the camera.`))
-  const list = el('div', undefined, 'preset-diff-list')
-
-  for (const slotIdx of dirtySlots) {
-    const presetId = store.slotMap[slotIdx]
-    if (!presetId) continue
-    const wc = workingCopies.get(presetId)
-    const preset = store.presets.get(presetId)
-    const nextName = wc?.name ?? preset?.name ?? `C${slotIdx + 1}`
-    const nextValues = wc?.values ?? preset?.values
-    if (!nextValues) continue
-
-    const origId = store.originalSlotMap[slotIdx]
-    const origSnap = origId ? store.cameraSnapshots.get(origId) ?? null : null
-
-    const card = el('div', undefined, 'preset-diff-slot')
-    const header = el('div', undefined, 'preset-diff-header')
-    if (origSnap && origSnap.name !== nextName) {
-      header.append(`C${slotIdx + 1} \u00b7 ${origSnap.name}`, el('span', ' \u2192 ', 'preset-diff-arrow'), nextName)
-    } else {
-      header.textContent = `C${slotIdx + 1} \u00b7 ${nextName}`
-    }
-    card.appendChild(header)
-
-    const changesEl = el('div', undefined, 'preset-diff-changes')
-    const diffs: string[] = []
-    if (origSnap) {
-      for (const f of DIFF_FIELDS) {
-        const oldVal = origSnap.values[f.key]
-        const newVal = nextValues[f.key]
-        if (oldVal !== newVal) {
-          const fmt = f.fmt ?? ((v: number) => String(v))
-          diffs.push(`${f.label}: ${fmt(oldVal)} \u2192 ${fmt(newVal)}`)
-        }
-      }
-    }
-    changesEl.textContent = diffs.length > 0 ? diffs.join(', ') : (origSnap ? 'Slot reassigned / renamed' : 'New preset')
-    card.appendChild(changesEl)
-    list.appendChild(card)
-  }
-
-  frag.appendChild(list)
-  return frag
-}
-
 btnSavePresets.addEventListener('click', async () => {
   if (!camera) return
 
@@ -4059,7 +3277,7 @@ btnSavePresets.addEventListener('click', async () => {
   // Pre-write per-slot diff confirmation dialog
   const choice = await showDialog(
     'Save to Camera',
-    buildPreWriteDiffNode(dirtySlots),
+    buildPreWriteDiffNode(store, workingCopies, dirtySlots),
     [{ label: 'Cancel' }, { label: 'Save to Camera', primary: true }],
   )
   if (choice !== 1) return
@@ -4236,17 +3454,6 @@ let currentFileHandle: FileSystemFileHandle | null = null
 let folderHandle: FileSystemDirectoryHandle | null = null
 let folderEntries: Array<{ name: string; handle: FileSystemFileHandle }> = []
 let folderIndex = -1
-const toastEl = $('toast')
-let toastTimer: ReturnType<typeof setTimeout> | null = null
-function showToast(msg: string) {
-  toastEl.textContent = msg
-  toastEl.classList.add('visible')
-  if (toastTimer) clearTimeout(toastTimer)
-  toastTimer = setTimeout(() => {
-    toastEl.classList.remove('visible')
-    toastTimer = null
-  }, 1800)
-}
 
 const folderSavedNames = new Set<string>()
 const folderSidecars = new Map<string, { ext: string; handle: FileSystemFileHandle }>()
@@ -5068,10 +4275,7 @@ function importFromUrlHash() {
   history.replaceState(null, '', location.pathname + location.search)
 
   const safeName = sanitizePresetName(decoded.name)
-  const res = addCustomRecipe(customLibrary, safeName, decoded.values)
-  customLibrary = res.items
-  saveCustomLibrary(customLibrary)
-  renderRecipeGrid()
+  const res = recipeLibrary.addFromUrl(safeName, decoded.values)
 
   // Apply as unslotted preview so user can immediately see it
   activeId = null
@@ -5122,62 +4326,11 @@ mobileTabs?.addEventListener('click', (e) => {
 // PWA Service Worker registration & non-intrusive update banner
 // ==========================================================================
 
-const swUpdateBanner = $('sw-update-banner')
-const swUpdateReload = $<HTMLButtonElement>('sw-update-reload')
-const swUpdateDismiss = $<HTMLButtonElement>('sw-update-dismiss')
-
-if ('serviceWorker' in navigator && import.meta.env.PROD) {
-  let waitingWorker: ServiceWorker | null = null
-  let userTriggeredReload = false
-  let reloading = false
-
-  const showUpdateBanner = (worker: ServiceWorker) => {
-    waitingWorker = worker
-    swUpdateBanner.hidden = false
-  }
-
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!userTriggeredReload || reloading) return
-    reloading = true
-    window.location.reload()
-  })
-
-  swUpdateDismiss.addEventListener('click', () => {
-    swUpdateBanner.hidden = true
-  })
-
-  swUpdateReload.addEventListener('click', async () => {
-    if (!waitingWorker) return
-    if (isAnythingDirty(store, workingCopies)) {
-      const choice = await showDialog(
-        'Unsaved Camera Changes',
-        'You have unsaved changes to camera presets. Reload anyway to apply the update?',
-        [{ label: 'Later' }, { label: 'Reload Now', primary: true }],
-      )
-      if (choice !== 1) return
-    }
-    userTriggeredReload = true
-    swUpdateBanner.hidden = true
-    waitingWorker.postMessage({ type: 'SKIP_WAITING' })
-  })
-
-  const registerSw = () => {
-    navigator.serviceWorker.register('./sw.js').then((reg) => {
-      log('Service Worker registered (offline ready)')
-      if (reg.waiting) showUpdateBanner(reg.waiting)
-      reg.addEventListener('updatefound', () => {
-        const installing = reg.installing
-        if (!installing) return
-        installing.addEventListener('statechange', () => {
-          if (installing.state === 'installed' && navigator.serviceWorker.controller) {
-            showUpdateBanner(installing)
-          }
-        })
-      })
-    }).catch((err) => {
-      log(`Service Worker registration skipped: ${err}`)
-    })
-  }
-  if (document.readyState === 'complete') registerSw()
-  else window.addEventListener('load', registerSw, { once: true })
-}
+initPwaUpdater({
+  bannerEl: $('sw-update-banner'),
+  reloadBtn: $<HTMLButtonElement>('sw-update-reload'),
+  dismissBtn: $<HTMLButtonElement>('sw-update-dismiss'),
+  hasUnsavedChanges: () => isAnythingDirty(store, workingCopies),
+  showDialog,
+  log,
+})

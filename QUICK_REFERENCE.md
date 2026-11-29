@@ -31,6 +31,13 @@ src/
 ├── export/
 │   └── recipe-card.ts       Configurable Shareable Card canvas renderer (themes, borders, local fonts)
 ├── ui/
+│   ├── backup-panel.ts      Camera snapshots & .filmkit-backup.json restore panel
+│   ├── dom.ts               Shared DOM helpers, toast, and serialized modal dialog controller
+│   ├── image-analysis.ts    Live RGB/Luma Histogram & Highlight/Shadow Clipping Zebra canvas
+│   ├── preset-diff.ts       Pre-Write Camera Preset Diff dialog builder
+│   ├── pwa.ts               Service Worker registration & non-intrusive update banner
+│   ├── recipe-card-modal.ts Shareable Card modal, local fonts, and full-res JPEG export
+│   ├── recipe-library-modal.ts Curated + Custom Recipe Library modal & CRUD
 │   └── shift-pad.ts         Interactive 2D White Balance Shift & Mono WC/MG canvas pad
 ├── recipes/
 │   ├── catalog.ts           Static curated catalog of 20 Fujifilm community recipes
