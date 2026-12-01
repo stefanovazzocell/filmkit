@@ -3,6 +3,13 @@ import assert from 'node:assert/strict'
 
 import { CancelledError, FujiCamera } from '../src/ptp/session.ts'
 import { FujiProp } from '../src/ptp/constants.ts'
+import {
+  NATIVE_BACKUP_MAGIC,
+  NATIVE_BACKUP_OBJECT_FORMAT,
+  NATIVE_BACKUP_OBJECT_INFO_SIZE,
+  buildNativeBackupObjectInfo,
+  parseNativeBackupHeader,
+} from '../src/ptp/native-backup.ts'
 import { D185Idx, D185_STANDARD_SIZE, readD185Param } from '../src/profile/d185.ts'
 import { FilmSim } from '../src/profile/enums.ts'
 
@@ -196,5 +203,48 @@ describe('CameraBackend.getBatteryLevel (ptp/session.ts)', () => {
       readPropImpl: async (id) => ({ id, name: 'BatteryLevel', bytes: new Uint8Array(0), value: 255 }),
     })
     assert.equal(await camOutOfRange.getBatteryLevel(), null)
+  })
+})
+
+describe('Native FUJIFILMX-BACKUP header validation & ObjectInfo (ptp/native-backup.ts)', () => {
+  function makeValidBackup(model: string, payloadLen = 64): Uint8Array {
+    const buf = new Uint8Array(0xA8 + payloadLen)
+    const enc = new TextEncoder()
+    buf.set(enc.encode(NATIVE_BACKUP_MAGIC), 0)
+    buf.set(enc.encode('0100'), 0x10)
+    buf.set(enc.encode(model), 0x14)
+    const view = new DataView(buf.buffer)
+    view.setUint32(0x98, 0xA8, true)
+    view.setUint32(0xA0, payloadLen, true)
+    return buf
+  }
+
+  it('parses valid FUJIFILMX-BACKUP header and rejects invalid magic or truncated files', () => {
+    const valid = makeValidBackup('X-T5', 1024)
+    const parsed = parseNativeBackupHeader(valid)
+    assert.equal(parsed.ok, true)
+    if (parsed.ok) {
+      assert.equal(parsed.model, 'X-T5')
+      assert.equal(parsed.version, '0100')
+      assert.equal(parsed.size, 0xA8 + 1024)
+    }
+
+    assert.equal(parseNativeBackupHeader(new Uint8Array(10)).ok, false)
+    const badMagic = makeValidBackup('X-T5', 64)
+    badMagic[0] = 0x00
+    assert.equal(parseNativeBackupHeader(badMagic).ok, false)
+
+    const truncated = valid.slice(0, valid.length - 4)
+    assert.equal(parseNativeBackupHeader(truncated).ok, false)
+  })
+
+  it('builds exact 1076-byte ObjectInfo with format 0x5000 and file length', () => {
+    const oi = buildNativeBackupObjectInfo(70524)
+    assert.equal(oi.length, NATIVE_BACKUP_OBJECT_INFO_SIZE)
+    const view = new DataView(oi.buffer)
+    assert.equal(view.getUint32(0, true), 0)
+    assert.equal(view.getUint16(4, true), NATIVE_BACKUP_OBJECT_FORMAT)
+    assert.equal(view.getUint16(6, true), 0)
+    assert.equal(view.getUint32(8, true), 70524)
   })
 })

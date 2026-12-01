@@ -112,6 +112,8 @@ const settingsClose = $<HTMLButtonElement>('settings-close')
 const btnSnapshotBackup = $<HTMLButtonElement>('btn-snapshot-backup')
 const btnExportBackup = $<HTMLButtonElement>('btn-export-backup')
 const btnImportBackup = $<HTMLButtonElement>('btn-import-backup')
+const btnNativeBackup = $<HTMLButtonElement>('btn-native-backup')
+const btnNativeRestore = $<HTMLButtonElement>('btn-native-restore')
 const backupListEl = $('backup-list')
 const diagListEl = $('diag-list')
 const btnCopySupport = $<HTMLButtonElement>('btn-copy-support')
@@ -375,6 +377,8 @@ function updateUI() {
   btnConnect.disabled = connected || !USBTransport.isSupported()
   btnDisconnect.disabled = !connected
   btnScanProps.disabled = !connected
+  btnNativeBackup.disabled = !connected
+  btnNativeRestore.disabled = !connected
   btnSelectRaf.disabled = !connected
   btnOpenFolder.hidden = typeof window.showDirectoryPicker !== 'function'
   btnOpenFolder.disabled = !connected
@@ -1471,6 +1475,9 @@ const { renderBackupList, restoreBackup } = initBackupPanel({
   btnSnapshotBackup,
   btnExportBackup,
   btnImportBackup,
+  btnNativeBackup,
+  btnNativeRestore,
+  getCamera: () => camera,
   getStore: () => store,
   getWorkingCopies: () => workingCopies,
   getActiveId: () => activeId,
@@ -1481,6 +1488,7 @@ const { renderBackupList, restoreBackup } = initBackupPanel({
   renderPresetList,
   updatePresetBar,
   showDialog,
+  showToast,
   log,
 })
 

@@ -49,6 +49,11 @@ export interface CameraBackend {
   scanPresets(): Promise<PresetData[]>
   writePreset(slot: number, name: string, settings: RawProp[]): Promise<{ ok: boolean; warnings: string[] }>
 
+  /** Download the camera's native FUJIFILMX-BACKUP binary settings file (ObjectHandle 0). */
+  downloadNativeBackup(): Promise<Uint8Array>
+  /** Restore a validated native FUJIFILMX-BACKUP binary settings file to the camera. */
+  restoreNativeBackup(data: Uint8Array): Promise<void>
+
   /**
    * Single atomic, serializable RAW conversion operation.
    * Uploads `req.raf` if provided and not already loaded (`req.rafId !== loadedRafId`),

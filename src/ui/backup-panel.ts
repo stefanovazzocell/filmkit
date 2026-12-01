@@ -17,13 +17,18 @@ import {
   type WorkingPreset,
 } from '../preset-store.ts'
 import type { PresetUIValues } from '../profile/preset-translate.ts'
-import { downloadJsonFile, el, type DialogButton } from './dom.ts'
+import type { CameraBackend } from '../ptp/backend.ts'
+import { parseNativeBackupHeader } from '../ptp/native-backup.ts'
+import { downloadBlob, downloadJsonFile, el, type DialogButton } from './dom.ts'
 
 export interface BackupPanelDeps {
   backupListEl: HTMLElement
   btnSnapshotBackup: HTMLButtonElement
   btnExportBackup: HTMLButtonElement
   btnImportBackup: HTMLButtonElement
+  btnNativeBackup: HTMLButtonElement
+  btnNativeRestore: HTMLButtonElement
+  getCamera: () => CameraBackend | null
   getStore: () => PresetStore
   getWorkingCopies: () => Map<string, WorkingPreset>
   getActiveId: () => string | null
@@ -34,6 +39,7 @@ export interface BackupPanelDeps {
   renderPresetList: () => void
   updatePresetBar: () => void
   showDialog: (title: string, message: string | Node, buttons: DialogButton[]) => Promise<number>
+  showToast: (msg: string) => void
   log: (msg: string) => void
 }
 
@@ -150,6 +156,86 @@ export function initBackupPanel(deps: BackupPanelDeps): {
         await restoreBackup(parsed)
       } catch {
         await deps.showDialog('Invalid Backup', 'Failed to parse backup JSON file.', [{ label: 'OK', primary: true }])
+      }
+    })
+    input.click()
+  })
+
+  deps.btnNativeBackup.addEventListener('click', async () => {
+    const cam = deps.getCamera()
+    if (!cam?.connected) return
+    const prev = deps.btnNativeBackup.textContent
+    deps.btnNativeBackup.disabled = true
+    deps.btnNativeBackup.textContent = 'Downloading...'
+    try {
+      const bytes = await cam.downloadNativeBackup()
+      const safeModel = (cam.modelName || 'fujifilm').replace(/[^a-zA-Z0-9_\-]/g, '_')
+      const dateStr = new Date().toISOString().slice(0, 10)
+      downloadBlob(
+        new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/octet-stream' }),
+        `${safeModel}_backup_${dateStr}.dat`,
+      )
+      deps.showToast('Camera backup (.dat) downloaded')
+    } catch (err) {
+      deps.log(`Native backup error: ${err}`)
+      await deps.showDialog('Camera Backup Failed', String(err), [{ label: 'OK', primary: true }])
+    } finally {
+      deps.btnNativeBackup.textContent = prev
+      deps.btnNativeBackup.disabled = !deps.getCamera()?.connected
+    }
+  })
+
+  deps.btnNativeRestore.addEventListener('click', () => {
+    const cam = deps.getCamera()
+    if (!cam?.connected) return
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = '.dat'
+    input.addEventListener('change', async () => {
+      const file = input.files?.[0]
+      if (!file) return
+      const activeCam = deps.getCamera()
+      if (!activeCam?.connected) return
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer())
+        const parsed = parseNativeBackupHeader(bytes)
+        if (!parsed.ok) {
+          await deps.showDialog('Invalid Camera Backup', parsed.error, [{ label: 'OK', primary: true }])
+          return
+        }
+        if (activeCam.modelName && parsed.model.toLowerCase() !== activeCam.modelName.trim().toLowerCase()) {
+          await deps.showDialog(
+            'Camera Model Mismatch',
+            `Refusing to restore: this backup is for "${parsed.model}", but the connected camera is "${activeCam.modelName}". Never upload a settings file from another camera model.`,
+            [{ label: 'OK', primary: true }],
+          )
+          return
+        }
+        const choice = await deps.showDialog(
+          'Restore Native Camera Backup',
+          `Restore "${file.name}" (${(parsed.size / 1024).toFixed(1)} KB, ${parsed.model}) to your camera?\n\n`
+          + 'This overwrites ALL camera settings (not just C1–C7). For best results, run restore as the first action after powering on the camera, and power-cycle the camera afterwards.',
+          [{ label: 'Cancel' }, { label: 'Restore Camera', primary: true }],
+        )
+        if (choice !== 1) return
+
+        const prev = deps.btnNativeRestore.textContent
+        deps.btnNativeRestore.disabled = true
+        deps.btnNativeRestore.textContent = 'Restoring...'
+        try {
+          await activeCam.restoreNativeBackup(bytes)
+          await deps.showDialog(
+            'Camera Backup Restored',
+            'Native settings backup uploaded successfully. Power-cycle your camera now so all restored settings take effect.',
+            [{ label: 'OK', primary: true }],
+          )
+        } finally {
+          deps.btnNativeRestore.textContent = prev
+          deps.btnNativeRestore.disabled = !deps.getCamera()?.connected
+        }
+      } catch (err) {
+        deps.log(`Native restore error: ${err}`)
+        await deps.showDialog('Camera Restore Failed', String(err), [{ label: 'OK', primary: true }])
       }
     })
     input.click()

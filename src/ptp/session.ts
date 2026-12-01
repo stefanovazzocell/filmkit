@@ -10,6 +10,7 @@ import { PTPOp, PTPResp, FujiOp, FujiProp, FujiPropNames, respName } from './con
 import { packU16, packU32, packPTPString, concat, PTPReader, parsePTPStringRaw } from '../util/binary.ts'
 import { patchProfile, readIOPCode } from '../profile/d185.ts'
 import type { CameraBackend, ConvertRequest, ConvertResponse } from './backend.ts'
+import { buildNativeBackupObjectInfo, parseNativeBackupHeader } from './native-backup.ts'
 
 // ==========================================================================
 // Types for device inspection
@@ -505,6 +506,58 @@ export class FujiCamera implements CameraBackend {
 
       await this.writePropU16(0xD18C, origSlotVal)
       return presets
+    })
+  }
+
+  /**
+   * Download the camera's native FUJIFILMX-BACKUP binary settings file (ObjectHandle 0, format 0x5000).
+   */
+  async downloadNativeBackup(): Promise<Uint8Array> {
+    return this.enqueue('default', async () => {
+      this.log('Downloading native camera settings backup...')
+      const info = await this.transport.sendCommand(PTPOp.GetObjectInfo, [0])
+      if (info.code !== PTPResp.OK) {
+        throw new Error(`GetObjectInfo(0) failed: ${respName(info.code)}`)
+      }
+      const obj = await this.transport.sendCommand(PTPOp.GetObject, [0], 60_000)
+      if (obj.code !== PTPResp.OK) {
+        throw new Error(`GetObject(0) failed: ${respName(obj.code)}`)
+      }
+      const parsed = parseNativeBackupHeader(obj.data)
+      if (!parsed.ok) {
+        throw new Error(`Camera returned invalid native backup: ${parsed.error}`)
+      }
+      this.log(`Downloaded native backup (${parsed.model}, ${(parsed.size / 1024).toFixed(1)} KB)`)
+      return obj.data
+    })
+  }
+
+  /**
+   * Restore a validated FUJIFILMX-BACKUP binary settings file to the camera.
+   * Refuses cross-model files and uses the required 1076-byte ObjectInfo (format 0x5000).
+   */
+  async restoreNativeBackup(data: Uint8Array): Promise<void> {
+    return this.enqueue('default', async () => {
+      const parsed = parseNativeBackupHeader(data)
+      if (!parsed.ok) throw new Error(parsed.error)
+      if (this.modelName && parsed.model.toLowerCase() !== this.modelName.trim().toLowerCase()) {
+        throw new Error(`Model mismatch: backup is for "${parsed.model}", but connected camera is "${this.modelName}".`)
+      }
+
+      this.log(`Restoring native camera backup (${parsed.model}, ${(parsed.size / 1024).toFixed(1)} KB)...`)
+      const oi = buildNativeBackupObjectInfo(data.length)
+      const r1 = await this.transport.sendDataCommand(PTPOp.SendObjectInfo, [0, 0], oi)
+      if (r1.code !== PTPResp.OK) {
+        throw new Error(`SendObjectInfo refused: ${respName(r1.code)}`)
+      }
+      const r2 = await this.transport.sendDataCommand(PTPOp.SendObject, [], data as Uint8Array<ArrayBuffer>, 60_000)
+      if (r2.code !== PTPResp.OK) {
+        const hint = r2.code === PTPResp.AccessDenied
+          ? ' (0x200F: bad checksum or unclean session — power-cycle the camera and restore as the first action)'
+          : ''
+        throw new Error(`SendObject refused: ${respName(r2.code)}${hint}`)
+      }
+      this.log(`Restored native backup (${parsed.size} bytes) — power-cycle the camera so all settings take effect`)
     })
   }
 
