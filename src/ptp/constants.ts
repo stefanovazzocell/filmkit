@@ -34,9 +34,12 @@ export const PTPResp = {
   ParameterNotSupported: 0x2006,
   IncompleteTransfer:    0x2007,
   InvalidStorageID:      0x2008,
-  InvalidObjectHandle:   0x2009,
+  InvalidObjectHandle:    0x2009,
   DevicePropNotSupported: 0x200A,
-  SessionAlreadyOpen:    0x201E,
+  AccessDenied:           0x200F,
+  DeviceBusy:             0x2019,
+  InvalidDevicePropValue: 0x201C,
+  SessionAlreadyOpen:     0x201E,
 } as const
 
 /** PTP container types */
@@ -108,7 +111,7 @@ export const FujiPropNames: Record<number, string> = {
   0xD18E: 'P:ImageSize',
   0xD18F: 'P:ImageQuality',
   0xD190: 'P:DynamicRange%',
-  0xD191: 'P:?D191',
+  0xD191: 'P:DRangePriority',
   0xD192: 'P:FilmSimulation',
   0xD193: 'P:MonoWC×10',
   0xD194: 'P:MonoMG×10',
@@ -124,11 +127,11 @@ export const FujiPropNames: Record<number, string> = {
   0xD19E: 'P:ShadowTone×10',
   0xD19F: 'P:Color×10',
   0xD1A0: 'P:Sharpness×10',
-  0xD1A1: 'P:HighIsoNR?',       // always 0x8000 — sentinel/not stored in presets
+  0xD1A1: 'P:HighIsoNR',
   0xD1A2: 'P:Clarity×10',
-  0xD1A3: 'P:LongExpNR',        // 1=on for all tested presets
-  0xD1A4: 'P:ColorSpace',       // 1=sRGB for all tested presets
-  0xD1A5: 'P:?D1A5',            // 7 for all tested presets — image format?
+  0xD1A3: 'P:LensModOpt',
+  0xD1A4: 'P:ColorSpace',
+  0xD1A5: 'LiveImageSize',       // NOT slot data — current live image size
 }
 
 /** PTP data type names */

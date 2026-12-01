@@ -419,4 +419,34 @@ describe('cameraProfileToUIValues & detectImageContainer', () => {
     const drpOff = patchProfile(drpBase, { wideDRange: 0 })
     assert.equal(readD185Param(drpOff, D185Idx.DynamicRange), 100)
   })
+
+  it('translateUIToPresetProps omits non-slot props (D18E/D18F/D1A3/D1A4/D1A5) and gates DR/tones on D191', () => {
+    const offProps = translateUIToPresetProps({
+      ...PRESET_DEFAULTS,
+      dRangePriority: 0,
+      dynamicRange: 2,
+      highlightTone: 1,
+      shadowTone: -1,
+    })
+    const ids = offProps.map(p => p.id)
+    for (const forbidden of [0xD18E, 0xD18F, 0xD1A3, 0xD1A4, 0xD1A5]) {
+      assert.equal(ids.includes(forbidden), false, `must not write 0x${forbidden.toString(16)}`)
+    }
+    assert.ok(ids.indexOf(0xD191) < ids.indexOf(0xD190), 'D191 must precede D190')
+    assert.ok(ids.includes(0xD19D) && ids.includes(0xD19E))
+
+    // When D-Range Priority != 0, D190/D19D/D19E are skipped so camera does not reject with 0x201C
+    const weakProps = translateUIToPresetProps({
+      ...PRESET_DEFAULTS,
+      dRangePriority: 1,
+      dynamicRange: 2,
+      highlightTone: 2,
+      shadowTone: -2,
+    })
+    const weakIds = weakProps.map(p => p.id)
+    assert.equal(weakIds.includes(0xD191), true)
+    assert.equal(weakIds.includes(0xD190), false)
+    assert.equal(weakIds.includes(0xD19D), false)
+    assert.equal(weakIds.includes(0xD19E), false)
+  })
 })

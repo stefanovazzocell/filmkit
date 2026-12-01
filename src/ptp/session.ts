@@ -360,11 +360,15 @@ export class FujiCamera implements CameraBackend {
     return this.enqueue('default', async () => {
       const warnings: string[] = []
 
-      // 1. Select slot — fatal if fails
+      // 1. Select slot — fatal if fails or read-back disagrees (prevents writing wrong slot)
       if (!await this.writePropU16(0xD18C, slot)) {
         return { ok: false, warnings: ['Failed to select slot'] }
       }
       await new Promise(r => setTimeout(r, 100))
+      const verifySlot = await this.readProp(0xD18C)
+      if (verifySlot && typeof verifySlot.value === 'number' && verifySlot.value !== slot) {
+        return { ok: false, warnings: [`Slot select verify failed: requested C${slot}, camera at C${verifySlot.value}`] }
+      }
 
       // 2. Write and immediately verify name before mutating 24 settings
       if (!await this.writePropString(0xD18D, name)) {
@@ -405,8 +409,14 @@ export class FujiCamera implements CameraBackend {
             if (s.bytes[i] !== rb.bytes[i]) { match = false; break }
           }
           if (!match) {
-            const propName = FujiPropNames[s.id] ?? '0x' + s.id.toString(16)
-            return { ok: false, warnings: [`${propName}: verify mismatch after successful write`] }
+            // Grain Off quirk (FUJIFILM-PROTOCOL §2.7): writing 1 (Off) reads back as 6 (Off-Small) or 7 (Off-Large)
+            const wroteVal = s.bytes.length === 2 ? new DataView(s.bytes.buffer, s.bytes.byteOffset, 2).getUint16(0, true) : -1
+            const readVal = rb.bytes.length === 2 ? new DataView(rb.bytes.buffer, rb.bytes.byteOffset, 2).getUint16(0, true) : -1
+            const isGrainOffQuirk = s.id === 0xD195 && wroteVal === 1 && (readVal === 6 || readVal === 7)
+            if (!isGrainOffQuirk) {
+              const propName = FujiPropNames[s.id] ?? '0x' + s.id.toString(16)
+              return { ok: false, warnings: [`${propName}: verify mismatch after successful write`] }
+            }
           }
         } else {
           const propName = FujiPropNames[s.id] ?? '0x' + s.id.toString(16)
@@ -483,7 +493,8 @@ export class FujiCamera implements CameraBackend {
         const name = nameProp && typeof nameProp.value === 'string' ? nameProp.value : `(slot ${slot})`
 
         const settings: RawProp[] = []
-        for (let pid = 0xD18E; pid <= 0xD1A5; pid++) {
+        // D18E..D1A4 are slot properties; D1A5 is live image size (not slot data)
+        for (let pid = 0xD18E; pid <= 0xD1A4; pid++) {
           const prop = await this.readProp(pid)
           if (prop) settings.push(prop)
         }

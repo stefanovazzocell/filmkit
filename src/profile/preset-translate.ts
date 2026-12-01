@@ -181,6 +181,9 @@ export function translatePresetToUI(settings: RawProp[]): PresetUIValues {
   const dr = prop(settings, 0xD190)
   if (dr !== null) v.dynamicRange = DR_MAP[dr] ?? 0
 
+  const drp = prop(settings, 0xD191)
+  if (drp !== null && drp >= 0 && drp <= 2) v.dRangePriority = drp
+
   const grain = prop(settings, 0xD195)
   if (grain !== null) v.grainEffect = GRAIN_MAP[grain] ?? 0
 
@@ -321,12 +324,13 @@ const UNKNOWN_DEFAULTS: Record<number, number> = {
 }
 
 /**
- * Reverse-translate UI values to camera preset properties (D18E-D1A5).
+ * Reverse-translate UI values to camera preset properties (C1–C7 slot look block).
  *
- * Returns a RawProp[] ready for writing. Conditional properties (D193/D194,
- * D19C, D19F) are omitted entirely when they shouldn't be written.
- * For known fields: converts from UI encoding to camera preset encoding.
- * For unknown fields: uses original raw bytes if available (base), else observed defaults.
+ * Returns a RawProp[] ready for writing.
+ * - Never writes D18E/D18F/D1A3/D1A4 (camera image/LMO/colorspace prefs) or D1A5 (live image size).
+ * - Writes D192 (FilmSim) and D191 (D-Range Priority) BEFORE D190 (DR) and D19D/D19E (Tones),
+ *   skipping D190/D19D/D19E when D191 !== 0 because the camera locks them with 0x201C.
+ * - Conditional properties (D193/D194, D19C, D19F) are omitted when invalid for the mode.
  */
 export function translateUIToPresetProps(
   values: Readonly<PresetUIValues>,
@@ -346,19 +350,19 @@ export function translateUIToPresetProps(
   const props: RawProp[] = []
   const isNoColor = NO_COLOR_SIMS.has(values.filmSimulation)
   const isMonoTone = MONOCHROME_TONE_SIMS.has(values.filmSimulation)
+  // Slot D191 supports 0=Off, 1=Weak, 2=Strong (clamp HDR800+ Plus=3 down to Strong=2)
+  const drp = Math.max(0, Math.min(2, Math.trunc(values.dRangePriority || 0)))
 
-  // D18E-D18F: ImageSize, ImageQuality — use base or defaults
-  props.push(makeRaw(0xD18E))
-  props.push(makeRaw(0xD18F))
-
-  // D190: DynamicRange%
-  props.push(makeRaw(0xD190, packU16(UI_DR_TO_PRESET[values.dynamicRange] ?? 100)))
-
-  // D191: Unknown
-  props.push(makeRaw(0xD191))
-
-  // D192: FilmSimulation
+  // D192: FilmSimulation first (gates color/mono properties)
   props.push(makeRaw(0xD192, packU16(values.filmSimulation || 1)))
+
+  // D191: D-Range Priority BEFORE D190/D19D/D19E (non-zero locks DR and tones on camera)
+  props.push(makeRaw(0xD191, packU16(drp)))
+
+  // D190: DynamicRange% — only writable while D-Range Priority is Off
+  if (drp === 0) {
+    props.push(makeRaw(0xD190, packU16(UI_DR_TO_PRESET[values.dynamicRange] ?? 100)))
+  }
 
   // D193-D194: Monochromatic WC/MG — ×10 encoding
   // Only valid for tunable monochrome film sims (excludes Sepia); camera rejects writing 0
@@ -394,9 +398,11 @@ export function translateUIToPresetProps(
   props.push(makeRaw(0xD19A, packI16(values.wbShiftR)))
   props.push(makeRaw(0xD19B, packI16(values.wbShiftB)))
 
-  // D19D-D1A0: Tone params (×10)
-  props.push(makeRaw(0xD19D, packI16(Math.round(values.highlightTone * 10))))
-  props.push(makeRaw(0xD19E, packI16(Math.round(values.shadowTone * 10))))
+  // D19D-D19E: Highlight/Shadow tones (×10) — only writable while D-Range Priority is Off
+  if (drp === 0) {
+    props.push(makeRaw(0xD19D, packI16(Math.round(values.highlightTone * 10))))
+    props.push(makeRaw(0xD19E, packI16(Math.round(values.shadowTone * 10))))
+  }
 
   // D19F: Color×10 — only include for color film sims (excludes Monochrome/Acros/Sepia)
   if (!isNoColor) {
@@ -417,11 +423,6 @@ export function translateUIToPresetProps(
 
   // D1A2: Clarity (×10)
   props.push(makeRaw(0xD1A2, packI16(Math.round(values.clarity * 10))))
-
-  // D1A3-D1A5: LongExpNR, ColorSpace, Unknown — use base or defaults
-  props.push(makeRaw(0xD1A3))
-  props.push(makeRaw(0xD1A4))
-  props.push(makeRaw(0xD1A5))
 
   return props
 }

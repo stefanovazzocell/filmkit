@@ -51,7 +51,7 @@ describe('curated recipe catalog', () => {
   it('translates every curated recipe cleanly to camera preset properties', () => {
     for (const recipe of RECIPE_CATALOG) {
       const props = translateUIToPresetProps(recipe.values)
-      assert.ok(props.length >= 16, `unexpected prop count for ${recipe.id}`)
+      assert.ok(props.length >= 15, `unexpected prop count for ${recipe.id}`)
 
       const isMono = NO_COLOR_SIMS.has(recipe.values.filmSimulation)
       const hasColorProp = props.some(p => p.id === 0xD19F)
