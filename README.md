@@ -5,13 +5,13 @@
 Web-based darkroom and preset studio for Fujifilm X-series cameras - live in-camera RAW conversion, recipe management, folder culling, and batch export over WebUSB, with offline PWA support.
 
 <p align="center">
-  <img src="public/screenshots/desktop.png" width="84%"/>
+  <img src="public/screenshots/desktop.png" width="80%"/>
   <br>
   Desktop
   <br><br>
-  <img src="public/screenshots/mobile_preview.png" width="24%"/>
-  <img src="public/screenshots/mobile_presets.png" width="24%"/>
-  <img src="public/screenshots/mobile_controls.png" width="24%"/>
+  <img src="public/screenshots/mobile_preview.png" width="22%"/>
+  <img src="public/screenshots/mobile_presets.png" width="22%"/>
+  <img src="public/screenshots/mobile_controls.png" width="22%"/>
   <br>
   Mobile
 </p>
@@ -42,7 +42,7 @@ Just like [Fujifilm X RAW STUDIO](https://www.fujifilm-x.com/global/products/sof
 - **Preview vs. Full Render Output**: Fast Thumbnail / Preview JPEG / Full JPEG live previews separated from on-demand full-resolution **JPEG, 8-bit/16-bit TIFF, and HEIF** renders with selectable Image Size, Quality, and Color Space (sRGB / AdobeRGB).
 - **Darkroom Inspection & Compare Tools**: Hold-to-Compare Original (`\` key), **Split-Screen Wipe Compare** with click/tap positioning and **Recipe A/B Pin**, **Highlight & Shadow Clipping Zebra** overlay (`J` key, configurable colors), cursor-centered Zoom & Pan, collapsible live RGB/Luma Histogram, and JPEG EXIF strip.
 - **Instant Iteration & Keyboard Shortcuts**: In-memory 25-entry LRU preview cache, `Ctrl/Cmd+Z` Undo/Redo, Copy/Paste settings (`Ctrl/Cmd+Shift+C/V`), changed-from-As-Shot dots with per-setting reset, drag-and-drop anywhere on the window, and full keyboard shortcuts (`?` to view).
-- **Camera Preset Management, Diff & Full Backups**: Read, edit, drag & drop, and write C1–C7 camera slots with a **Pre-Write Camera Preset Diff** confirmation dialog; bulk multi-file `.filmkit` import, **Fujifilm X RAW Studio `.FP1`/`.FP2`/`.FP3` XML** import/export/sidecars, text recipe paste import, browser-stored camera snapshots, and full `.filmkit-backup.json` export/restore.
+- **Camera Preset Management, Diff & Full Backups**: Read, edit, drag & drop, and write C1–C7 camera slots with a **Pre-Write Camera Preset Diff** confirmation dialog; bulk multi-file `.filmkit` import, **Fujifilm X RAW Studio `.FP1`/`.FP2`/`.FP3` XML** import/export/sidecars, text recipe paste import, browser-stored camera snapshots, `.filmkit-backup.json` export/restore, and camera-based backup/restore (`.dat`).
 - **Curated & Custom Recipe Library + Link Sharing**: Built-in catalog of 20 iconic Fujifilm recipes plus a persistent **Custom Library** (add, rename, update, delete) with search, tag/Film Sim filters, one-click **Try**, **+ Local**, **Send to Slot C1–C7**, and client-side `#recipe=<encoded>` link sharing.
 - **Folder Browser, Culling, Edit Memory & Batch Convert**: Open a folder of RAFs with arrow/swipe navigation, a collapsible bottom filmstrip with instant embedded-JPEG RAF thumbnails, **Pick / Reject / 1–5 Star culling** (`P`/`X`/`1`–`5`) with filmstrip filters, per-photo edit memory, and sequential Batch Convert (All / Picked / ≥3★, single recipe or per-photo edits).
 - **Shareable Card Export**: Frame any converted photo in a configurable Light/Dark Polaroid or Minimal border with selectable recipe metadata, EXIF, camera/lens, custom Title, and built-in or local system fonts, rendered at your configured JPEG Render Quality.
@@ -67,6 +67,7 @@ FilmKit Studio's protocol implementation was built with the following reference 
 - **[rawji](https://github.com/pinpox/rawji)**
 - **[fudge](https://github.com/petabyt/fudge)**
 - **[libgphoto2](http://www.gphoto.org/)**
+- **[fujikit](https://github.com/maam00/fujikit)**
 - **Wireshark USB captures**: communication between Fujifilm cameras and X RAW Studio was captured using Wireshark to reverse-engineer preset property encoding, write ordering, and conditional write behavior (e.g. HighIsoNR uses a proprietary non-linear encoding, Color Temperature can only be written when WB mode is Color Temp, monochrome film simulations reject Color writes).
 
 The camera's `0xD185` profile format uses a fixed `0x201`-byte header followed by up to 29 `uint32` parameters (629 bytes standard). FilmKit Studio uses a patch-based approach: copy the base profile byte-for-byte and only overwrite fields the user changed, preserving EXIF sentinel values and camera metadata.
