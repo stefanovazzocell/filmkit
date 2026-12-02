@@ -9,6 +9,7 @@
 
 import type { ConversionParams } from '../profile/d185.ts'
 import type { ConvertOptions, DeviceInfo, PresetData, RawProp } from './session.ts'
+import type { QualifyCameraIO } from './usb-qualify.ts'
 
 export interface ConvertRequest {
   /** Raw RAF file bytes. Required on first load or when switching RAFs. */
@@ -53,6 +54,8 @@ export interface CameraBackend {
   downloadNativeBackup(): Promise<Uint8Array>
   /** Restore a validated native FUJIFILMX-BACKUP binary settings file to the camera. */
   restoreNativeBackup(data: Uint8Array): Promise<void>
+  /** Run an exclusive slot I/O workflow inside the serialized command queue. */
+  withExclusiveSlotIO<T>(fn: (io: QualifyCameraIO) => Promise<T>): Promise<T>
 
   /**
    * Single atomic, serializable RAW conversion operation.

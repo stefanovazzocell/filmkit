@@ -2,6 +2,7 @@ import { FujiCamera, CancelledError, type ConvertOptions, type RawProp } from '.
 import type { CameraBackend } from './ptp/backend.ts'
 import { USBTransport } from './ptp/transport.ts'
 import { FujiPropNames } from './ptp/constants.ts'
+import { initQualifyModal } from './ui/qualify-modal.ts'
 import {
   FilmSimLabels,
   NO_COLOR_SIMS,
@@ -204,6 +205,13 @@ const logEl = $('log')
 const btnCopyLog = $<HTMLButtonElement>('btn-copy-log')
 const btnClearLog = $<HTMLButtonElement>('btn-clear-log')
 const btnScanProps = $<HTMLButtonElement>('btn-scan-props')
+const btnQualifyUsb = $<HTMLButtonElement>('btn-qualify-usb')
+const qualifyOverlay = $('qualify-overlay')
+const qualifyCloseBtn = $<HTMLButtonElement>('qualify-close')
+const qualifyStatusPill = $('qualify-status-pill')
+const qualifyStepper = $('qualify-stepper')
+const qualifyBody = $('qualify-body')
+const qualifyActions = $('qualify-actions')
 
 // Loading overlay
 const loadingOverlay = $('loading-overlay')
@@ -364,6 +372,8 @@ function log(msg: string) {
 // UI State
 // ==========================================================================
 
+let qualifyModal: ReturnType<typeof initQualifyModal> | null = null
+
 function updateUI() {
   const connected = camera?.connected ?? false
   const rafReady = camera?.rafLoaded ?? false
@@ -377,6 +387,7 @@ function updateUI() {
   btnConnect.disabled = connected || !USBTransport.isSupported()
   btnDisconnect.disabled = !connected
   btnScanProps.disabled = !connected
+  btnQualifyUsb.disabled = !USBTransport.isSupported()
   btnNativeBackup.disabled = !connected
   btnNativeRestore.disabled = !connected
   btnSelectRaf.disabled = !connected
@@ -390,6 +401,7 @@ function updateUI() {
 
   // Canvas empty state text
   canvasEmptyText.textContent = connected ? 'Load a RAF file to preview' : 'Connect to camera to begin'
+  qualifyModal?.refreshConnectionState()
 }
 
 let lastResultBlob: Blob | null = null
@@ -3426,6 +3438,96 @@ btnScanProps.addEventListener('click', async () => {
     btnScanProps.textContent = 'Dump Props'
     btnScanProps.disabled = false
   }
+})
+
+qualifyModal = initQualifyModal({
+  overlay: qualifyOverlay,
+  closeBtn: qualifyCloseBtn,
+  statusPillEl: qualifyStatusPill,
+  stepperEl: qualifyStepper,
+  bodyEl: qualifyBody,
+  actionsEl: qualifyActions,
+  dialogOverlay,
+  getCamera: () => camera,
+  getCameraFirmware: () => cameraFirmware,
+  connectForQualification: async () => {
+    stopHeartbeat()
+    stopBatteryRefresh()
+    if (camera) {
+      await camera.disconnect(true).catch(() => {})
+      camera = null
+    }
+    const next = new FujiCamera(log)
+    let result: { ok: true } | { ok: false; error: string }
+    try {
+      result = await next.connect()
+    } catch (err) {
+      log(`[qualify-usb] Connection error: ${err}`)
+      await next.disconnect(true).catch(() => {})
+      updateUI()
+      return { ok: false, error: 'other' }
+    }
+    if (!result.ok) {
+      updateUI()
+      return result
+    }
+    camera = next
+    try {
+      const info = await camera.getDeviceInfo()
+      cameraFirmware = info.deviceVersion
+    } catch {
+      // Non-fatal
+    }
+    updateUI()
+    return { ok: true }
+  },
+  disconnectForPowerCycle: async () => {
+    stopHeartbeat()
+    stopBatteryRefresh()
+    if (camera) {
+      const prev = camera
+      camera = null
+      await prev.disconnect(false).catch(() => {})
+    }
+    resetApp()
+  },
+  syncAfterQualification: async () => {
+    if (!camera?.connected) return
+    try {
+      const scanned = await camera.scanPresets()
+      if (scanned.length > 0) {
+        store = createStoreFromScan(scanned)
+        workingCopies.clear()
+        activeId = null
+        renderPresetList()
+        updatePresetBar()
+      }
+      if (camera.supportedProperties.has(0xD184)) {
+        const iopProp = await camera.readProperty(0xD184)
+        if (iopProp && typeof iopProp.value === 'string') {
+          cameraIopCode = iopProp.value.trim()
+          const iop = parseInt(cameraIopCode, 16)
+          if (!Number.isNaN(iop)) {
+            cameraIsXP5 = (iop & 0x00ffff00) === 0x00179500
+            updateProcessorRanges(cameraIsXP5)
+          }
+        }
+      }
+      const info = await camera.getDeviceInfo()
+      cameraFirmware = info.deviceVersion
+    } catch (err) {
+      log(`[qualify-usb] Post-qualification sync warning: ${err}`)
+    }
+    startHeartbeat()
+    startBatteryRefresh()
+    updateUI()
+  },
+  log,
+})
+
+btnQualifyUsb.addEventListener('click', () => {
+  settingsOverlay.classList.remove('visible')
+  qualifyModal.open()
 })
 
 function logProp(p: RawProp) {

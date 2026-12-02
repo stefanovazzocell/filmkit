@@ -1093,6 +1093,174 @@ details[open] .log-toggle::before { transform: rotate(90deg); }
   color: var(--text-dim);
   line-height: 1.5;
 }
+.dialog-message p { margin: 0 0 0.55rem; }
+.dialog-message p:last-child { margin-bottom: 0; }
+.dialog-message ol,
+.dialog-message ul {
+  margin: 0.35rem 0 0.55rem;
+  padding-left: 1.25rem;
+}
+.dialog-message li { margin-bottom: 0.3rem; }
+.dialog-message li:last-child { margin-bottom: 0; }
+.dialog-message code {
+  font-family: var(--mono);
+  font-size: 0.9em;
+  color: var(--text-bright);
+}
+.qualify-checks {
+  list-style: none;
+  padding-left: 0 !important;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.qualify-check-badge {
+  font-family: var(--mono);
+  font-size: var(--mono-s);
+  padding: 0.05rem 0.35rem;
+  border-radius: var(--radius);
+  margin-right: 0.35rem;
+  text-transform: uppercase;
+}
+.qualify-check-badge.passed { background: rgba(52, 199, 89, 0.18); color: #5ce07f; }
+.qualify-check-badge.failed { background: rgba(255, 59, 48, 0.18); color: #ff6961; }
+.qualify-check-badge.not_run { background: rgba(255, 255, 255, 0.08); color: var(--text-dim); }
+.qualify-notice {
+  padding: 0.5rem 0.65rem;
+  border-radius: var(--radius);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border);
+  color: var(--text-bright);
+}
+.qualify-file-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-bottom: 0.6rem;
+}
+.qualify-file-field label {
+  font-size: var(--font-m);
+  color: var(--text-bright);
+}
+.qualify-file-field input[type="file"] {
+  font-size: var(--font-m);
+  color: var(--text-dim);
+}
+.qualify-modal-box {
+  max-width: 560px;
+  gap: 0.9rem;
+}
+.qualify-header-left {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+.qualify-status-pill {
+  font-family: var(--mono);
+  font-size: var(--mono-s);
+  padding: 0.12rem 0.45rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+}
+.qualify-status-pill.connected {
+  background: rgba(52, 199, 89, 0.14);
+  border-color: rgba(52, 199, 89, 0.4);
+  color: #5ce07f;
+}
+.qualify-status-pill.disconnected {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-dim);
+}
+.qualify-stepper {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.4rem;
+}
+.qualify-step {
+  font-family: var(--mono);
+  font-size: var(--mono-s);
+  padding: 0.35rem 0.5rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--text-dim);
+  text-align: center;
+}
+.qualify-step.active {
+  border-color: var(--accent);
+  color: var(--text-bright);
+  background: rgba(255, 255, 255, 0.06);
+}
+.qualify-step.done {
+  border-color: rgba(52, 199, 89, 0.45);
+  color: #5ce07f;
+  background: rgba(52, 199, 89, 0.1);
+}
+.qualify-step.skipped {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+.qualify-option-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.65rem 0 0.5rem;
+  font-size: var(--font-m);
+  color: var(--text-bright);
+  cursor: pointer;
+}
+.qualify-running-status {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  color: var(--text-bright);
+}
+.qualify-spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.18);
+  border-top-color: var(--accent);
+  animation: spin 0.7s linear infinite;
+  flex-shrink: 0;
+}
+.qualify-live-log {
+  margin: 0.5rem 0 0;
+  padding: 0.6rem 0.7rem;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-family: var(--mono);
+  font-size: var(--mono-s);
+  color: var(--text-dim);
+  max-height: 160px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.qualify-result-banner {
+  padding: 0.55rem 0.75rem;
+  border-radius: var(--radius);
+  margin-bottom: 0.65rem;
+  border: 1px solid var(--border);
+  color: var(--text-bright);
+}
+.qualify-result-banner.passed {
+  background: rgba(52, 199, 89, 0.14);
+  border-color: rgba(52, 199, 89, 0.45);
+}
+.qualify-result-banner.pending {
+  background: rgba(255, 193, 7, 0.14);
+  border-color: rgba(255, 193, 7, 0.45);
+}
+.qualify-result-banner.failed {
+  background: rgba(255, 59, 48, 0.14);
+  border-color: rgba(255, 59, 48, 0.45);
+}
+.qualify-actions {
+  flex-wrap: wrap;
+}
 .dialog-actions {
   display: flex;
   gap: 0.4rem;

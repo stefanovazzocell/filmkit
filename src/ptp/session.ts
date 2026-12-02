@@ -11,6 +11,7 @@ import { packU16, packU32, packPTPString, concat, PTPReader, parsePTPStringRaw }
 import { patchProfile, readIOPCode } from '../profile/d185.ts'
 import type { CameraBackend, ConvertRequest, ConvertResponse } from './backend.ts'
 import { buildNativeBackupObjectInfo, parseNativeBackupHeader } from './native-backup.ts'
+import type { QualifyCameraIO } from './usb-qualify.ts'
 
 // ==========================================================================
 // Types for device inspection
@@ -559,6 +560,26 @@ export class FujiCamera implements CameraBackend {
       }
       this.log(`Restored native backup (${parsed.size} bytes) — power-cycle the camera so all settings take effect`)
     })
+  }
+
+  /** Run an exclusive slot I/O workflow (e.g. USB qualification) inside the serialized command queue. */
+  async withExclusiveSlotIO<T>(fn: (io: QualifyCameraIO) => Promise<T>): Promise<T> {
+    return this.enqueue('default', () => fn({
+      getDeviceInfo: () => this.fetchDeviceInfo(),
+      readProp: async (propId: number) => {
+        const { code, data } = await this.transport.sendCommand(PTPOp.GetDevicePropValue, [propId])
+        if (code !== PTPResp.OK || data.length === 0) return null
+        return data
+      },
+      writeProp: async (propId: number, bytes: Uint8Array) => {
+        const { code } = await this.transport.sendDataCommand(
+          PTPOp.SetDevicePropValue,
+          [propId],
+          new Uint8Array(bytes) as Uint8Array<ArrayBuffer>,
+        )
+        return code === PTPResp.OK
+      },
+    }))
   }
 
   // ==========================================================================

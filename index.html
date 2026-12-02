@@ -277,6 +277,7 @@
         <div class="log-actions">
           <button id="btn-copy-support" class="log-btn">Copy Support Report</button>
           <button id="btn-scan-props" class="log-btn">Dump Props</button>
+          <button id="btn-qualify-usb" class="log-btn" title="Test C7 USB writes (with optional power-cycle check) and download FujiKit-compatible evidence JSON">Qualify USB Writes…</button>
         </div>
       </details>
 
@@ -297,6 +298,22 @@
         </div>
         <div id="log"></div>
       </details>
+    </div>
+  </div>
+
+  <!-- USB Write Qualification modal -->
+  <div class="dialog-overlay" id="qualify-overlay">
+    <div class="settings-box qualify-modal-box">
+      <div class="settings-header">
+        <div class="qualify-header-left">
+          <div class="dialog-title">USB Write Qualification (C7)</div>
+          <span class="qualify-status-pill disconnected" id="qualify-status-pill">Camera Disconnected</span>
+        </div>
+        <button id="qualify-close">Close</button>
+      </div>
+      <div class="qualify-stepper" id="qualify-stepper"></div>
+      <div class="dialog-message qualify-body" id="qualify-body"></div>
+      <div class="dialog-actions qualify-actions" id="qualify-actions"></div>
     </div>
   </div>
 
