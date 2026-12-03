@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { FilmSim, WBMode, NR_ENCODE } from '../src/profile/enums.ts'
+import { DRangePriority, FilmSim, GrainEffect, WBMode, NR_ENCODE, SLOT_DRP_AUTO, SLOT_DR_AUTO } from '../src/profile/enums.ts'
 import { packI16, packPTPString, packU16 } from '../src/util/binary.ts'
 import type { DeviceInfo } from '../src/ptp/session.ts'
 import {
@@ -13,10 +13,16 @@ import {
   SlotProp,
   bytesEqual,
   bytesToHex,
+  decodeSlotValues,
+  differences,
+  encodeSlotWrites,
+  equivalentReadBack,
   formatEvidenceJson,
+  parseQualifyRecord,
   runUSBQualification,
   runUSBRestartCheck,
   sha256Hex,
+  slotNameSafe,
   type QualifyCameraIO,
   type SlotBackup,
 } from '../src/ptp/usb-qualify.ts'
@@ -28,6 +34,8 @@ function defaultSlotProps(filmSim: number = FilmSim.Provia, drp = 0, nr = 0): Ma
   m.set(SlotProp.DynamicRange, packU16(200))
   m.set(SlotProp.DRangePriority, packU16(drp))
   m.set(SlotProp.FilmSimulation, packU16(filmSim))
+  m.set(SlotProp.MonoWarmCool, packI16(0))
+  m.set(SlotProp.MonoMagentaGreen, packI16(0))
   m.set(SlotProp.Grain, packU16(1))
   m.set(SlotProp.ColorChrome, packU16(2))
   m.set(SlotProp.ColorChromeFxBlue, packU16(1))
@@ -58,7 +66,10 @@ class FakePTPCamera implements QualifyCameraIO {
   writes: Array<{ slot: number; propId: number; bytes: Uint8Array }> = []
   nonCursorWriteTimestamps: number[] = []
 
+  slotCount = 7
   ignoreWrites = new Set<number>()
+  rejectProps = new Set<number>()
+  rejectValues = new Map<number, Set<string>>()
   grainOffReadBackValue: number | null = null
   disconnectOnWrite: number | null = null
   unwrittenMutateOnLookWrite: { propId: number; bytes: Uint8Array } | null = null
@@ -66,9 +77,10 @@ class FakePTPCamera implements QualifyCameraIO {
 
   private writeCount = 0
 
-  constructor() {
-    for (let s = 1; s <= 7; s++) {
-      const m = defaultSlotProps(s === 7 ? FilmSim.ClassicNeg : FilmSim.Provia)
+  constructor(slotCount = 7) {
+    this.slotCount = slotCount
+    for (let s = 1; s <= slotCount; s++) {
+      const m = defaultSlotProps(s === slotCount ? FilmSim.ClassicNeg : FilmSim.Provia)
       m.set(SlotProp.Name, packPTPString(`Custom ${s}`))
       this.slots.set(s, m)
     }
@@ -79,7 +91,7 @@ class FakePTPCamera implements QualifyCameraIO {
 
   snapshotHex(): Record<number, Record<number, string>> {
     const out: Record<number, Record<number, string>> = {}
-    for (let s = 1; s <= 7; s++) {
+    for (let s = 1; s <= this.slotCount; s++) {
       const slotMap = this.slots.get(s)!
       const entries: Record<number, string> = {}
       for (const [k, v] of slotMap.entries()) entries[k] = bytesToHex(v)
@@ -116,12 +128,16 @@ class FakePTPCamera implements QualifyCameraIO {
 
     if (propId === SlotProp.Slot) {
       const slot = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint16(0, true)
-      if (slot < 1 || slot > 7) return false
+      if (slot < 1 || slot > this.slotCount) return false
       this.selectedSlot = slot
       return true
     }
 
     this.nonCursorWriteTimestamps.push(this.writeCount)
+
+    if (this.rejectProps.has(propId) || this.rejectValues.get(propId)?.has(bytesToHex(bytes))) {
+      return false
+    }
 
     if (this.ignoreWrites.has(propId)) {
       // Camera acknowledges OK, but does not apply the write.
@@ -429,6 +445,7 @@ describe('usb-qualify (fuji qualify-usb port)', () => {
     assert.ok(r.checks.restart_persistence.detail.includes('still held the test look exactly as written'))
     assert.equal(r.checks.exact_restore.result, 'passed')
     assert.ok(r.checks.exact_restore.detail.includes('Re-confirmed after the restart check'))
+    assert.ok(r.next.includes('https://github.com/maam00/fujikit/issues/new?template=add_camera.yml (docs/COMPATIBILITY.md)'))
     assert.deepEqual(cam.snapshotHex(), original)
     const outsideC7 = cam.writes.filter(w => w.propId !== SlotProp.Slot && w.slot !== 7)
     assert.deepEqual(outsideC7, [])
@@ -541,5 +558,198 @@ describe('usb-qualify (fuji qualify-usb port)', () => {
     // No non-cursor writes happened across all rejected attempts
     const newNonCursorWrites = cam.writes.slice(writesBefore).filter(w => w.propId !== SlotProp.Slot)
     assert.deepEqual(newNonCursorWrites, [])
+  })
+
+  it('encodes/decodes X-T5 4.32 slot edge cases (DR Auto, DR-P Auto, Grain 1/6/7, 3500K, ±18 mono, ±2..+4 tones, 25-char names)', () => {
+    // Decode DR Auto (0xFFFF), DR-P Auto (0x8000), Grain Off-Large (7), 3500K, and Acros ±18
+    const decoded = decodeSlotValues([
+      { id: SlotProp.FilmSimulation, bytes: packU16(FilmSim.Acros) },
+      { id: SlotProp.DynamicRange, bytes: packU16(SLOT_DR_AUTO) },
+      { id: SlotProp.DRangePriority, bytes: packU16(SLOT_DRP_AUTO) },
+      { id: SlotProp.Grain, bytes: packU16(7) },
+      { id: SlotProp.WhiteBalance, bytes: packU16(WBMode.ColorTemp) },
+      { id: SlotProp.ColorTemperature, bytes: packU16(3500) },
+      { id: SlotProp.MonoWarmCool, bytes: packI16(180) },
+      { id: SlotProp.MonoMagentaGreen, bytes: packI16(-180) },
+      { id: SlotProp.Highlight, bytes: packI16(-40) },
+    ])
+    assert.equal(decoded.dynamicRange, 0)
+    assert.equal(decoded.dRangePriority, DRangePriority.Auto)
+    assert.equal(decoded.grainEffect, GrainEffect.Off)
+    assert.equal(decoded.wbColorTemp, 3500)
+    assert.equal(decoded.monoWC, 18)
+    assert.equal(decoded.monoMG, -18)
+    assert.equal(decoded.highlightTone, -2)
+
+    // Encode with DR-P Auto skips DR/Highlight/Shadow; Acros omits D193/D194 (fujikit SlotEncoder.writeOrder parity) and skips D19F
+    const drpAutoWrites = encodeSlotWrites({
+      ...QUALIFY_TEST_LOOK.values,
+      filmSimulation: FilmSim.Acros,
+      dRangePriority: DRangePriority.Auto,
+      monoWC: 0,
+      monoMG: -18,
+    })
+    assert.equal(drpAutoWrites.some(w => w.propID === SlotProp.DynamicRange), false)
+    assert.equal(drpAutoWrites.some(w => w.propID === SlotProp.Highlight), false)
+    assert.equal(drpAutoWrites.some(w => w.propID === SlotProp.Shadow), false)
+    assert.equal(drpAutoWrites.some(w => w.propID === SlotProp.Color), false)
+    assert.equal(drpAutoWrites.some(w => w.propID === SlotProp.MonoWarmCool), false)
+    assert.equal(drpAutoWrites.some(w => w.propID === SlotProp.MonoMagentaGreen), false)
+    const drpWrite = drpAutoWrites.find(w => w.propID === SlotProp.DRangePriority)!
+    assert.ok(bytesEqual(drpWrite.bytes, packU16(SLOT_DRP_AUTO)))
+
+    // Grain Off normalization across 1, 6, 7 in equivalentReadBack & differences
+    assert.equal(equivalentReadBack(SlotProp.Grain, packU16(6), packU16(7)), true)
+    assert.equal(equivalentReadBack(SlotProp.Grain, packU16(1), packU16(6)), true)
+    assert.equal(equivalentReadBack(SlotProp.Grain, packU16(2), packU16(6)), false)
+    assert.deepEqual(
+      differences(
+        [{ slot: 1, name: 'Test', props: [{ id: SlotProp.Grain, hex: '0600' }] }],
+        [{ slot: 1, name: 'Test', props: [{ id: SlotProp.Grain, hex: '0700' }] }],
+      ),
+      [],
+    )
+
+    // Slot name length: default conservative 14, explicit 25 preserves full X-T5 25-char name
+    assert.equal(slotNameSafe('Lab25CharsNameTest1234567'), 'Lab25CharsName')
+    assert.equal(slotNameSafe('Lab25CharsNameTest1234567', 25), 'Lab25CharsNameTest1234567')
+  })
+
+  it('targets C4 dynamically on a 4-slot body (session + restart check) and rejects missing slots on known 7-slot bodies', async () => {
+    const cam4 = new FakePTPCamera(4)
+    cam4.model = 'X-S20'
+    cam4.firmware = '2.10'
+    const original = cam4.snapshotHex()
+    let keptBackup!: SlotBackup
+    let keptJson = ''
+
+    const first = await runUSBQualification(cam4, {
+      qualifyUnverifiedFirmware: true,
+      host: 'test host',
+      timing: IMMEDIATE_QUALIFY_TIMING,
+      keepBackup: (b, json) => { keptBackup = b; keptJson = json },
+    })
+
+    assert.equal(first.ok, true)
+    assert.equal(first.record.target, 'C4')
+    assert.equal(keptBackup.slots.length, 4)
+    assert.ok(first.record.checks.exact_restore.detail.includes('all 4 slots'))
+    assert.deepEqual(cam4.writes.filter(w => w.propId !== SlotProp.Slot && w.slot !== 4), [])
+    assert.deepEqual(cam4.snapshotHex(), original)
+
+    const armed = await runUSBRestartCheck(cam4, {
+      record: first.record,
+      backup: keptBackup,
+      backupJson: keptJson,
+      qualifyUnverifiedFirmware: true,
+      timing: IMMEDIATE_QUALIFY_TIMING,
+    })
+    assert.equal(armed.ok, true)
+    assert.equal(armed.record.result, 'restart_pending')
+
+    const done = await runUSBRestartCheck(cam4, {
+      record: armed.record,
+      backup: keptBackup,
+      backupJson: keptJson,
+      qualifyUnverifiedFirmware: true,
+      timing: IMMEDIATE_QUALIFY_TIMING,
+    })
+    assert.equal(done.ok, true)
+    assert.equal(done.record.result, 'qualified')
+    assert.ok(done.record.checks.restart_persistence.detail.includes('C4 still held'))
+    assert.ok(done.record.checks.restart_persistence.detail.includes('C1–C3'))
+    assert.ok(done.record.checks.exact_restore.detail.includes('all 4 slots'))
+    assert.deepEqual(cam4.snapshotHex(), original)
+
+    // Known 7-slot body (X-T5) answering for only 4 slots must fail before writing anything
+    const brokenXT5 = new FakePTPCamera(4)
+    brokenXT5.model = 'X-T5'
+    brokenXT5.firmware = '4.32'
+    await assert.rejects(
+      () => runUSBQualification(brokenXT5, {
+        qualifyUnverifiedFirmware: true,
+        host: 'test host',
+        timing: IMMEDIATE_QUALIFY_TIMING,
+        keepBackup: () => {},
+      }),
+      /X-T5 has 7 custom slots/,
+    )
+    assert.equal(brokenXT5.nonCursorWriteTimestamps.length, 0)
+  })
+
+  it('reports DR-P re-apply failure when restoring a slot with D-Range Priority enabled', async () => {
+    const cam = new FakePTPCamera()
+    cam.slots.get(7)!.set(SlotProp.DRangePriority, packU16(2))
+    // Refuse re-applying Strong (0200), while still accepting temporary Off (0000)
+    cam.rejectValues.set(SlotProp.DRangePriority, new Set(['0200']))
+
+    const outcome = await runUSBQualification(cam, {
+      qualifyUnverifiedFirmware: true,
+      host: 'test host',
+      timing: IMMEDIATE_QUALIFY_TIMING,
+      keepBackup: () => {},
+    })
+
+    assert.equal(outcome.ok, false)
+    assert.equal(outcome.record.result, 'not_qualified')
+    assert.equal(outcome.record.checks.exact_restore.result, 'failed')
+    assert.ok(outcome.record.checks.exact_restore.detail.includes("0xd191=0200 (the slot's own D-Range Priority)"))
+  })
+
+  it('runs --full enum coverage, skips Kelvin unless target slot is Kelvin, records refusals, and preserves coverage in parseQualifyRecord', async () => {
+    const cam = new FakePTPCamera()
+    // Simulate a body without Reala Ace (0x0014 -> LE "1400")
+    cam.rejectValues.set(SlotProp.FilmSimulation, new Set(['1400']))
+    const original = cam.snapshotHex()
+
+    const outcome = await runUSBQualification(cam, {
+      qualifyUnverifiedFirmware: true,
+      full: true,
+      host: 'test host',
+      timing: IMMEDIATE_QUALIFY_TIMING,
+      keepBackup: () => {},
+    })
+
+    const r = outcome.record
+    assert.equal(outcome.ok, true)
+    assert.equal(r.result, 'passed_current_session')
+    assert.ok(r.coverage)
+    assert.equal(r.coverage!.result, 'failed')
+    assert.equal(r.coverage!.film_simulations.passed.length, 19)
+    assert.equal(r.coverage!.film_simulations.failed.length, 1)
+    assert.ok(r.coverage!.film_simulations.failed[0].startsWith('Reala Ace:'))
+    assert.equal(r.coverage!.white_balances.passed.length, 8)
+    assert.equal(r.coverage!.grain.passed.length, 5)
+    assert.equal(r.coverage!.color_chrome.passed.length, 3)
+    assert.equal(r.coverage!.color_chrome_fx_blue.passed.length, 3)
+    assert.equal(r.coverage!.skipped.length, 1)
+    assert.ok(r.coverage!.skipped[0].includes('Kelvin'))
+    assert.ok(r.not_covered.includes('values other than the test look and those under coverage'))
+    assert.deepEqual(cam.snapshotHex(), original)
+
+    // parseQualifyRecord preserves coverage
+    const reparsed = parseQualifyRecord(JSON.parse(formatEvidenceJson(r)))
+    assert.ok(reparsed?.coverage)
+    assert.deepEqual(reparsed!.coverage, r.coverage)
+
+    // When target slot's original WB is Kelvin (0x8007), Kelvin 5600 is covered and nothing is skipped
+    const camKelvin = new FakePTPCamera()
+    camKelvin.slots.get(7)!.set(SlotProp.WhiteBalance, packU16(WBMode.ColorTemp))
+    camKelvin.slots.get(7)!.set(SlotProp.ColorTemperature, packU16(4800))
+    const origKelvin = camKelvin.snapshotHex()
+
+    const kelvinOutcome = await runUSBQualification(camKelvin, {
+      qualifyUnverifiedFirmware: true,
+      full: true,
+      host: 'test host',
+      timing: IMMEDIATE_QUALIFY_TIMING,
+      keepBackup: () => {},
+    })
+    assert.equal(kelvinOutcome.ok, true)
+    assert.equal(kelvinOutcome.record.coverage?.result, 'passed')
+    assert.equal(kelvinOutcome.record.coverage?.white_balances.passed.length, 9)
+    assert.ok(kelvinOutcome.record.coverage?.white_balances.passed.includes('Kelvin 5600'))
+    assert.deepEqual(kelvinOutcome.record.coverage?.skipped, [])
+    assert.deepEqual(camKelvin.snapshotHex(), origKelvin)
   })
 })

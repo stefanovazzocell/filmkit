@@ -9,6 +9,7 @@ import { USBTransport, type LogFn } from './transport.ts'
 import { PTPOp, PTPResp, FujiOp, FujiProp, FujiPropNames, respName } from './constants.ts'
 import { packU16, packU32, packPTPString, concat, PTPReader, parsePTPStringRaw } from '../util/binary.ts'
 import { patchProfile, readIOPCode } from '../profile/d185.ts'
+import { isSlotGrainOff } from '../profile/enums.ts'
 import type { CameraBackend, ConvertRequest, ConvertResponse } from './backend.ts'
 import { buildNativeBackupObjectInfo, parseNativeBackupHeader } from './native-backup.ts'
 import type { QualifyCameraIO } from './usb-qualify.ts'
@@ -348,10 +349,16 @@ export class FujiCamera implements CameraBackend {
     return this.writeProp(propId, packPTPString(value) as Uint8Array<ArrayBuffer>)
   }
 
+  /** Delay helper (extracted as a method for unit-test timing verification). */
+  private sleep(ms: number): Promise<void> {
+    return new Promise(r => setTimeout(r, ms))
+  }
+
   /**
    * Write a complete preset to a camera slot with verification.
    * Returns { ok, warnings }. Write failures on individual properties are
-   * non-fatal warnings (some properties like D19C, D19F, D1A1 are read-only).
+   * non-fatal warnings (some properties such as D193/D194, D19C, D19F, or
+   * D190/D19D/D19E are conditionally gated by film sim, WB mode, or D-Range Priority).
    * Only slot selection or name write failure is fatal.
    */
   async writePreset(
@@ -366,13 +373,13 @@ export class FujiCamera implements CameraBackend {
       if (!await this.writePropU16(0xD18C, slot)) {
         return { ok: false, warnings: ['Failed to select slot'] }
       }
-      await new Promise(r => setTimeout(r, 100))
+      await this.sleep(100)
       const verifySlot = await this.readProp(0xD18C)
       if (verifySlot && typeof verifySlot.value === 'number' && verifySlot.value !== slot) {
         return { ok: false, warnings: [`Slot select verify failed: requested C${slot}, camera at C${verifySlot.value}`] }
       }
 
-      // 2. Write and immediately verify name before mutating 24 settings
+      // 2. Write and immediately verify name before mutating slot settings
       if (!await this.writePropString(0xD18D, name)) {
         return { ok: false, warnings: ['Failed to write preset name'] }
       }
@@ -385,11 +392,12 @@ export class FujiCamera implements CameraBackend {
         }
       }
 
-      // 3. Write all settings — track which succeeded for verification
+      // 3. Write all settings with a 20 ms inter-write gap (FILMKIT_PROTOCOL §4.3)
       // Conditional properties (D193/D194, D19C, D19F) are already excluded
       // by translateUIToPresetProps() when they shouldn't be written.
       const written = new Set<number>()
       for (const s of settings) {
+        await this.sleep(20)
         const ok = await this.writePropRaw(s.id, s.bytes)
         if (ok) {
           written.add(s.id)
@@ -411,10 +419,10 @@ export class FujiCamera implements CameraBackend {
             if (s.bytes[i] !== rb.bytes[i]) { match = false; break }
           }
           if (!match) {
-            // Grain Off quirk (FUJIFILM-PROTOCOL §2.7): writing 1 (Off) reads back as 6 (Off-Small) or 7 (Off-Large)
+            // Grain Off quirk (FILMKIT_PROTOCOL §4.1/§4.3): writing 1 (Off) reads back as 6 (Off-Small) or 7 (Off-Large)
             const wroteVal = s.bytes.length === 2 ? new DataView(s.bytes.buffer, s.bytes.byteOffset, 2).getUint16(0, true) : -1
             const readVal = rb.bytes.length === 2 ? new DataView(rb.bytes.buffer, rb.bytes.byteOffset, 2).getUint16(0, true) : -1
-            const isGrainOffQuirk = s.id === 0xD195 && wroteVal === 1 && (readVal === 6 || readVal === 7)
+            const isGrainOffQuirk = s.id === 0xD195 && wroteVal === 1 && isSlotGrainOff(readVal)
             if (!isGrainOffQuirk) {
               const propName = FujiPropNames[s.id] ?? '0x' + s.id.toString(16)
               return { ok: false, warnings: [`${propName}: verify mismatch after successful write`] }
@@ -461,8 +469,9 @@ export class FujiCamera implements CameraBackend {
   /**
    * Scan all 7 custom presets (C1-C7).
    *
-   * Hypothesis: D18C selects the preset slot, D18D-D1A5 hold its settings.
-   * We cycle D18C through 1-7, reading the settings for each slot.
+   * D18C selects the preset slot, D18D holds its name, and D18E-D1A4 hold its
+   * 23 slot properties (excluding live D1A5). We cycle D18C through 1-7, reading
+   * the settings for each slot.
    */
   async scanPresets(): Promise<PresetData[]> {
     return this.enqueue('default', async () => {

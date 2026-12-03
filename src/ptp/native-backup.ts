@@ -29,19 +29,19 @@ function readAscii(bytes: Uint8Array, start: number, len: number): string {
 /** Validate a downloaded or user-selected FUJIFILMX-BACKUP binary file. */
 export function parseNativeBackupHeader(bytes: Uint8Array): NativeBackupHeaderResult {
   if (bytes.length < 0xA8) {
-    return { ok: false, error: `File too short (${bytes.length} bytes) to be a FUJIFILMX-BACKUP.` }
+    return { ok: false, error: 'This file is too short to be a valid Fujifilm camera backup (.dat).' }
   }
   if (bytes.length > NATIVE_BACKUP_MAX_BYTES) {
-    return { ok: false, error: `File too large (${bytes.length} bytes) to be a camera settings backup.` }
+    return { ok: false, error: 'This file is too large to be a valid Fujifilm camera backup (.dat).' }
   }
   const magic = readAscii(bytes, 0, 16)
   if (magic !== NATIVE_BACKUP_MAGIC) {
-    return { ok: false, error: 'Not a valid FUJIFILMX-BACKUP file (missing magic header).' }
+    return { ok: false, error: 'This file is not a valid Fujifilm camera backup (.dat).' }
   }
   const version = readAscii(bytes, 0x10, 4)
   const model = readAscii(bytes, 0x14, 32)
   if (!model) {
-    return { ok: false, error: 'Backup header is missing camera model name.' }
+    return { ok: false, error: 'This camera backup file is missing the camera model name.' }
   }
 
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
@@ -50,7 +50,7 @@ export function parseNativeBackupHeader(bytes: Uint8Array): NativeBackupHeaderRe
   if (payloadStart !== 0xA8 || payloadStart + payloadLength !== bytes.length) {
     return {
       ok: false,
-      error: `Backup payload size mismatch (header expects ${payloadStart + payloadLength} bytes, file is ${bytes.length} bytes).`,
+      error: 'This camera backup file appears to be incomplete or corrupted.',
     }
   }
 

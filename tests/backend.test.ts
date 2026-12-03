@@ -11,7 +11,8 @@ import {
   parseNativeBackupHeader,
 } from '../src/ptp/native-backup.ts'
 import { D185Idx, D185_STANDARD_SIZE, readD185Param } from '../src/profile/d185.ts'
-import { FilmSim } from '../src/profile/enums.ts'
+import { FilmSim, encodeTone } from '../src/profile/enums.ts'
+import { packU16 } from '../src/util/binary.ts'
 
 /** Create a synthetic 629-byte d185 base profile for an X-T5 (FA179502). */
 function makeBaseProfile(): Uint8Array<ArrayBuffer> {
@@ -229,13 +230,22 @@ describe('Native FUJIFILMX-BACKUP header validation & ObjectInfo (ptp/native-bac
       assert.equal(parsed.size, 0xA8 + 1024)
     }
 
-    assert.equal(parseNativeBackupHeader(new Uint8Array(10)).ok, false)
+    const shortRes = parseNativeBackupHeader(new Uint8Array(10))
+    assert.equal(shortRes.ok, false)
+    if (!shortRes.ok) assert.ok(!shortRes.error.includes('FUJIFILMX-BACKUP'))
+
     const badMagic = makeValidBackup('X-T5', 64)
     badMagic[0] = 0x00
-    assert.equal(parseNativeBackupHeader(badMagic).ok, false)
+    const badMagicRes = parseNativeBackupHeader(badMagic)
+    assert.equal(badMagicRes.ok, false)
+    if (!badMagicRes.ok) {
+      assert.equal(badMagicRes.error, 'This file is not a valid Fujifilm camera backup (.dat).')
+    }
 
     const truncated = valid.slice(0, valid.length - 4)
-    assert.equal(parseNativeBackupHeader(truncated).ok, false)
+    const truncatedRes = parseNativeBackupHeader(truncated)
+    assert.equal(truncatedRes.ok, false)
+    if (!truncatedRes.ok) assert.ok(!truncatedRes.error.includes('payload size mismatch'))
   })
 
   it('builds exact 1076-byte ObjectInfo with format 0x5000 and file length', () => {
@@ -246,5 +256,68 @@ describe('Native FUJIFILMX-BACKUP header validation & ObjectInfo (ptp/native-bac
     assert.equal(view.getUint16(4, true), NATIVE_BACKUP_OBJECT_FORMAT)
     assert.equal(view.getUint16(6, true), 0)
     assert.equal(view.getUint32(8, true), 70524)
+  })
+})
+
+describe('FujiCamera.writePreset timing & encodeTone', () => {
+  it('waits 100 ms after slot select and 20 ms before each property write', async () => {
+    const { cam } = createTestableCamera()
+    const events: string[] = []
+    const stored = new Map<number, { bytes: Uint8Array; value: number | string }>()
+
+    const hooks = cam as unknown as Record<string, unknown>
+    hooks.sleep = async (ms: number) => { events.push(`sleep:${ms}`) }
+    hooks.writePropU16 = async (propId: number, val: number) => {
+      events.push(`writeU16:0x${propId.toString(16)}`)
+      stored.set(propId, { bytes: packU16(val), value: val })
+      return true
+    }
+    hooks.writePropString = async (propId: number, val: string) => {
+      events.push(`writeStr:0x${propId.toString(16)}`)
+      stored.set(propId, { bytes: new Uint8Array(), value: val })
+      return true
+    }
+    hooks.writePropRaw = async (propId: number, bytes: Uint8Array) => {
+      events.push(`writeRaw:0x${propId.toString(16)}`)
+      stored.set(propId, { bytes: new Uint8Array(bytes), value: 0 })
+      return true
+    }
+    hooks.readProp = async (propId: number) => {
+      const entry = stored.get(propId)
+      if (!entry) return null
+      return { id: propId, name: '', bytes: entry.bytes, value: entry.value }
+    }
+
+    const res = await cam.writePreset(7, 'Test', [
+      { id: 0xD192, name: '', bytes: packU16(FilmSim.ClassicNeg), value: FilmSim.ClassicNeg },
+      { id: 0xD191, name: '', bytes: packU16(0), value: 0 },
+      { id: 0xD195, name: '', bytes: packU16(1), value: 1 },
+    ])
+
+    assert.equal(res.ok, true)
+    assert.deepEqual(res.warnings, [])
+    assert.deepEqual(events, [
+      'writeU16:0xd18c',
+      'sleep:100',
+      'writeStr:0xd18d',
+      'sleep:20',
+      'writeRaw:0xd192',
+      'sleep:20',
+      'writeRaw:0xd191',
+      'sleep:20',
+      'writeRaw:0xd195',
+    ])
+  })
+
+  it('encodeTone clamps to -2..+4 and rounds to half-steps (XP5) or whole steps (older)', () => {
+    assert.equal(encodeTone(-4, true), -20)
+    assert.equal(encodeTone(-1.5, true), -15)
+    assert.equal(encodeTone(2.5, true), 25)
+    assert.equal(encodeTone(5, true), 40)
+
+    assert.equal(encodeTone(-4, false), -20)
+    assert.equal(encodeTone(-1.5, false), -10)
+    assert.equal(encodeTone(2.5, false), 30)
+    assert.equal(encodeTone(5, false), 40)
   })
 })

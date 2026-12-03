@@ -64,20 +64,20 @@ export const FujiPropNames: Record<number, string> = {
   0x5001: 'BatteryLevel',
   0xD36A: 'BatteryInfo1',
   0xD36B: 'BatteryInfo2',
-  // Camera shooting properties (D001-D0xx)
+  // Camera live shooting properties (D001-D1xx; see FILMKIT_PROTOCOL.md §8)
   0xD001: 'FilmSimulation',
   0xD002: 'FilmSimulationTune',
   0xD003: 'DRangeMode',
-  0xD007: 'ColorTemperature',
-  0xD008: 'WhiteBalanceFineTune',
-  0xD00A: 'NoiseReduction',
-  0xD00B: 'ImageQuality',
-  0xD00C: 'RecMode',
+  0xD007: 'DynamicRange',
+  0xD008: 'Color',
+  0xD00A: 'ColorSpace',
+  0xD00B: 'WBShiftR',
+  0xD00C: 'WBShiftB',
   0xD00F: 'FocusMode',
-  0xD017: 'GrainEffect',
+  0xD017: 'ColorTemperature',
   0xD019: 'ShadowHighlight',
   0xD100: 'ExposureIndex',
-  0xD104: 'FocusMeteringMode',
+  0xD104: 'MonoWC',
   0xD10A: 'ShutterSpeed',
   0xD10B: 'ImageAspectRatio',
   0xD171: 'RawConversionEdit',
@@ -87,7 +87,7 @@ export const FujiPropNames: Record<number, string> = {
   0xD186: 'FirmwareVersion',
   0xD187: 'FirmwareVersion2',
 
-  // Custom preset properties (D18C-D1A5)
+  // Custom preset properties (D18C-D1A4, plus live D1A5)
   //
   // Confirmed mapping via cross-referencing 7 camera presets (X100VI, 2026-03).
   // Encoding differs from d185 profile format:
@@ -97,14 +97,14 @@ export const FujiPropNames: Record<number, string> = {
   //   WB:       uint16 values (read as int16 — mask with 0xFFFF for lookup)
   //   Tone:     ×10 encoding (same as d185)
   //
-  // RESOLVED via Wireshark captures (2026-03):
-  //   D193: MonoWC (Warm/Cool) — ×10 encoding, rejects writing 0, only for B&W sims
-  //   D194: MonoMG (Magenta/Green) — same encoding as D193
+  // RESOLVED via Wireshark captures (2026-03) and X-T5 fw 4.32 hardware verification:
+  //   D191: D-Range Priority — 0=Off, 1=Weak, 2=Strong, 0x8000=Auto (non-zero locks D190/D19D/D19E)
+  //   D193: MonoWC (Warm/Cool) — ×10 encoding (-180..+180 incl. 0), only for tunable B&W sims (excludes Sepia)
+  //   D194: MonoMG (Magenta/Green) — same encoding and gating as D193
   //   D1A1: HighIsoNR — Fuji-specific encoding (NOT ×10): -4→0x8000, 0→0x2000, +4→0x5000
-  //
-  // Still unknown:
-  //   D191: always 0
-  //   D1A5: always 7
+  //   D1A3: Lens Modulation Optimizer — 1=On, 2=Off
+  //   D1A4: Color Space — 1=sRGB, 2=AdobeRGB
+  //   D1A5: LiveImageSize — live camera setting, NOT per-slot data
   //
   0xD18C: 'PresetSlot',
   0xD18D: 'PresetName',
