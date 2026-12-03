@@ -65,7 +65,7 @@ export function initBackupPanel(deps: BackupPanelDeps): {
       const choice = await deps.showDialog(
         'Restore Camera Slots',
         `Stage ${backup.slots.filter(Boolean).length} slot(s) from "${backup.name}" into C1\u2013C${store.slotCount}? `
-        + 'Changes will be staged as unsaved until you click "Save Presets in Camera".',
+        + 'Changes will be staged as unsaved until you click "Save to Camera".',
         [{ label: 'Local Only' }, { label: 'Stage Slots', primary: true }],
       )
       if (choice === 1) {
@@ -89,7 +89,7 @@ export function initBackupPanel(deps: BackupPanelDeps): {
     deps.log(`Restored backup "${backup.name}": ${addedLocals} local(s) added, ${stagedSlots} slot(s) staged`)
     await deps.showDialog(
       'Backup Restored',
-      `Added ${addedLocals} local preset(s)` + (stagedSlots ? ` and staged ${stagedSlots} camera slot(s) for review.` : '.'),
+      `Added ${addedLocals} local recipe(s)` + (stagedSlots ? ` and staged ${stagedSlots} camera slot(s) for review.` : '.'),
       [{ label: 'OK', primary: true }],
     )
   }
@@ -116,6 +116,7 @@ export function initBackupPanel(deps: BackupPanelDeps): {
 
       const delBtn = el('button', '\u00d7', 'log-btn')
       delBtn.title = 'Delete snapshot'
+      delBtn.setAttribute('aria-label', 'Delete snapshot')
       delBtn.addEventListener('click', () => {
         deleteBackupSnapshot(bk.id)
         renderBackupList()
@@ -129,6 +130,7 @@ export function initBackupPanel(deps: BackupPanelDeps): {
     const bk = buildBackupFromStore(deps.getStore(), deps.getWorkingCopies(), deps.getCameraModel())
     saveBackupSnapshot(bk)
     renderBackupList()
+    deps.showToast('Snapshot saved')
     deps.log(`Saved browser snapshot: "${bk.name}"`)
   })
 
@@ -166,7 +168,7 @@ export function initBackupPanel(deps: BackupPanelDeps): {
     if (!cam?.connected) return
     const prev = deps.btnNativeBackup.textContent
     deps.btnNativeBackup.disabled = true
-    deps.btnNativeBackup.textContent = 'Downloading...'
+    deps.btnNativeBackup.textContent = 'Downloading\u2026'
     try {
       const bytes = await cam.downloadNativeBackup()
       const safeModel = (cam.modelName || 'fujifilm').replace(/[^a-zA-Z0-9_\-]/g, '_')
@@ -214,14 +216,14 @@ export function initBackupPanel(deps: BackupPanelDeps): {
         const choice = await deps.showDialog(
           'Restore Native Camera Backup',
           `Restore "${file.name}" (${(parsed.size / 1024).toFixed(1)} KB, ${parsed.model}) to your camera?\n\n`
-          + 'This overwrites ALL camera settings (not just C1–C7). For best results, run restore as the first action after powering on the camera, and power-cycle the camera afterwards.',
-          [{ label: 'Cancel' }, { label: 'Restore Camera', primary: true }],
+          + 'This overwrites ALL camera settings (not just C1\u2013C7). For best results, run restore as the first action after powering on the camera, and power-cycle the camera afterwards.',
+          [{ label: 'Cancel' }, { label: 'Restore Camera', danger: true }],
         )
         if (choice !== 1) return
 
         const prev = deps.btnNativeRestore.textContent
         deps.btnNativeRestore.disabled = true
-        deps.btnNativeRestore.textContent = 'Restoring...'
+        deps.btnNativeRestore.textContent = 'Restoring\u2026'
         try {
           await activeCam.restoreNativeBackup(bytes)
           await deps.showDialog(

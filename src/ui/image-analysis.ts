@@ -97,7 +97,7 @@ export function renderZebraOverlay(
 ): void {
   if (!enabled || !img.naturalWidth || !img.naturalHeight) {
     zebraCanvas.hidden = true
-    const zctx = zebraCanvas.getContext('2d')
+    const zctx = zebraCanvas.getContext('2d', { willReadFrequently: true })
     if (zctx) zctx.clearRect(0, 0, zebraCanvas.width, zebraCanvas.height)
     return
   }

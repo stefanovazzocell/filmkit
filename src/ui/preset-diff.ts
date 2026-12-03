@@ -54,7 +54,7 @@ export function buildPreWriteDiffNode(
 ): Node {
   const frag = document.createDocumentFragment()
   const slotNames = dirtySlots.map(i => `C${i + 1}`).join(', ')
-  frag.append(el('div', `Write changes to ${slotNames}? This will overwrite the current presets on the camera.`))
+  frag.append(el('div', `Write changes to ${slotNames}? This will overwrite the current recipes on the camera.`))
   const list = el('div', undefined, 'preset-diff-list')
 
   for (const slotIdx of dirtySlots) {
@@ -90,7 +90,7 @@ export function buildPreWriteDiffNode(
         }
       }
     }
-    changesEl.textContent = diffs.length > 0 ? diffs.join(', ') : (origSnap ? 'Slot reassigned / renamed' : 'New preset')
+    changesEl.textContent = diffs.length > 0 ? diffs.join(', ') : (origSnap ? 'Slot reassigned / renamed' : 'New recipe')
     card.appendChild(changesEl)
     list.appendChild(card)
   }

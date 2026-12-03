@@ -5,6 +5,7 @@
 export interface DialogButton {
   label: string
   primary?: boolean
+  danger?: boolean
 }
 
 export function el<K extends keyof HTMLElementTagNameMap>(
@@ -115,6 +116,7 @@ export function createDialogController(
         const btnEl = document.createElement('button')
         btnEl.textContent = btn.label
         if (btn.primary) btnEl.classList.add('primary')
+        if (btn.danger) btnEl.classList.add('danger')
         btnEl.addEventListener('click', () => finish(i))
         dialogActions.appendChild(btnEl)
       })

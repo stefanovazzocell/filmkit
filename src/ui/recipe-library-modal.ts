@@ -37,6 +37,7 @@ export interface RecipeLibraryDeps {
   getWorkingCopies: () => Map<string, WorkingPreset>
   getCurrentUIValues: () => PresetUIValues
   getDefaultRecipeName: () => string
+  canSaveCurrent: () => boolean
   tryRecipe: (name: string, values: PresetUIValues, isCustom: boolean) => void
   selectPreset: (id: string, preserveWorkingCopy?: boolean) => void
   flushSaveLocal: () => void
@@ -68,12 +69,14 @@ export function initRecipeLibraryModal(deps: RecipeLibraryDeps): RecipeLibraryCo
   }
 
   function open() {
+    deps.saveToLibraryBtn.disabled = !deps.canSaveCurrent()
     renderGrid()
     deps.overlay.classList.add('visible')
     deps.searchInput.focus()
   }
 
   function close() {
+    closeCardMenu?.()
     deps.overlay.classList.remove('visible')
   }
 
@@ -101,7 +104,8 @@ export function initRecipeLibraryModal(deps: RecipeLibraryDeps): RecipeLibraryCo
     deps.selectPreset(slotId, true)
     deps.renderPresetList()
     deps.updatePresetBar()
-    deps.log(`Staged "${recipe.name}" in C${slotIndex + 1} (click Save Presets in Camera to write)`)
+    deps.showToast(`Staged "${recipe.name}" in C${slotIndex + 1}`)
+    deps.log(`Staged "${recipe.name}" in C${slotIndex + 1} (click Save to Camera to write)`)
   }
 
   function appendSlotSelect(actions: HTMLElement, recipe: { name: string; values: Readonly<PresetUIValues> }) {
@@ -125,15 +129,17 @@ export function initRecipeLibraryModal(deps: RecipeLibraryDeps): RecipeLibraryCo
     actions.appendChild(slotSel)
   }
 
+  let closeCardMenu: (() => void) | null = null
+
   function renderCustomRecipeCard(rec: CustomRecipe): HTMLElement {
     const card = el('div', undefined, 'recipe-card')
     const head = el('div', undefined, 'recipe-card-head')
     head.appendChild(el('div', rec.name, 'recipe-card-title'))
-    head.appendChild(el('span', 'Custom', 'recipe-badge recipe-badge-custom'))
+    head.appendChild(el('span', 'Saved', 'recipe-badge recipe-badge-custom'))
     card.appendChild(head)
 
     const simLabel = FilmSimLabels[rec.values.filmSimulation] ?? 'Film Sim'
-    card.appendChild(el('div', `${simLabel} · Custom Library`, 'recipe-card-meta'))
+    card.appendChild(el('div', `${simLabel} · Saved Recipe`, 'recipe-card-meta'))
 
     const actions = el('div', undefined, 'recipe-card-actions')
 
@@ -148,66 +154,97 @@ export function initRecipeLibraryModal(deps: RecipeLibraryDeps): RecipeLibraryCo
     addBtn.addEventListener('click', () => {
       const store = deps.getStore()
       if (hasLocalDuplicate(store, rec.name, rec.values, deps.getWorkingCopies())) {
-        deps.showToast(`"${rec.name}" is already in Local presets`)
+        deps.showToast(`"${rec.name}" is already in Local recipes`)
         return
       }
       const id = addLocalPreset(store, rec.name, rec.values)
       deps.flushSaveLocal()
       deps.selectPreset(id)
       close()
-      deps.log(`Added "${rec.name}" to Local presets`)
+      deps.showToast(`Added "${rec.name}" to Local recipes`)
+      deps.log(`Added "${rec.name}" to Local recipes`)
     })
     actions.appendChild(addBtn)
 
     appendSlotSelect(actions, rec)
 
-    actions.appendChild(el('div', undefined, 'recipe-card-actions-break'))
+    const moreWrap = el('div', undefined, 'recipe-card-more-wrap')
+    const moreBtn = el('button', '\u22ef', 'recipe-card-more-btn')
+    moreBtn.type = 'button'
+    moreBtn.title = 'More actions'
+    moreBtn.setAttribute('aria-label', 'More actions')
+    moreBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      const existing = moreWrap.querySelector('.recipe-card-more-menu')
+      if (closeCardMenu) {
+        const prevClose = closeCardMenu
+        prevClose()
+        if (existing) return
+      }
 
-    const shareBtn = el('button', 'Share')
-    shareBtn.addEventListener('click', () => copyRecipeUrlToClipboard(rec.name, rec.values, false))
-    actions.appendChild(shareBtn)
+      const menu = el('div', undefined, 'recipe-card-more-menu')
+      const dismiss = () => {
+        menu.remove()
+        document.removeEventListener('click', onOutside)
+        if (closeCardMenu === dismiss) closeCardMenu = null
+      }
+      const onOutside = (ev: MouseEvent) => {
+        if (!moreWrap.contains(ev.target as Node)) dismiss()
+      }
 
-    const renameBtn = el('button', 'Rename')
-    renameBtn.addEventListener('click', async () => {
-      const next = await deps.promptTextDialog('Rename Recipe', 'New name', rec.name)
-      if (!next || next === rec.name) return
-      customLibrary = renameCustomRecipe(customLibrary, rec.id, next)
-      saveCustomLibrary(customLibrary)
-      renderGrid()
-      deps.showToast(`Renamed to "${next}"`)
+      const addItem = (label: string, onClick: () => void, danger = false) => {
+        const item = el('button', label, danger ? 'danger-menu-item' : undefined)
+        item.type = 'button'
+        item.addEventListener('click', (ev) => {
+          ev.stopPropagation()
+          dismiss()
+          onClick()
+        })
+        menu.appendChild(item)
+      }
+
+      addItem('Share Link', () => copyRecipeUrlToClipboard(rec.name, rec.values, false))
+      addItem('Rename', async () => {
+        const next = await deps.promptTextDialog('Rename Recipe', 'New name', rec.name)
+        if (!next || next === rec.name) return
+        customLibrary = renameCustomRecipe(customLibrary, rec.id, next)
+        saveCustomLibrary(customLibrary)
+        renderGrid()
+        deps.showToast(`Renamed to "${next}"`)
+      })
+      addItem('Update from Current', async () => {
+        const choice = await deps.showDialog(
+          'Update Saved Recipe',
+          `Update "${rec.name}" with the current adjustments?`,
+          [{ label: 'Cancel' }, { label: 'Update', primary: true }],
+        )
+        if (choice !== 1) return
+        customLibrary = updateCustomRecipeValues(customLibrary, rec.id, deps.getCurrentUIValues())
+        saveCustomLibrary(customLibrary)
+        renderGrid()
+        deps.showToast(`Updated "${rec.name}"`)
+      })
+      addItem('Delete', async () => {
+        const choice = await deps.showDialog(
+          'Delete Saved Recipe',
+          `Delete "${rec.name}" from your Saved Recipes?`,
+          [{ label: 'Cancel' }, { label: 'Delete', danger: true }],
+        )
+        if (choice !== 1) return
+        customLibrary = deleteCustomRecipe(customLibrary, rec.id)
+        saveCustomLibrary(customLibrary)
+        renderGrid()
+        deps.showToast(`Deleted "${rec.name}"`)
+      }, true)
+
+      moreWrap.appendChild(menu)
+      closeCardMenu = dismiss
+      setTimeout(() => {
+        if (closeCardMenu === dismiss) document.addEventListener('click', onOutside)
+      }, 0)
     })
-    actions.appendChild(renameBtn)
-
-    const updateBtn = el('button', 'Update')
-    updateBtn.title = 'Overwrite with current UI settings'
-    updateBtn.addEventListener('click', async () => {
-      const choice = await deps.showDialog(
-        'Update Custom Recipe',
-        `Update "${rec.name}" with the current UI settings?`,
-        [{ label: 'Cancel' }, { label: 'Update', primary: true }],
-      )
-      if (choice !== 1) return
-      customLibrary = updateCustomRecipeValues(customLibrary, rec.id, deps.getCurrentUIValues())
-      saveCustomLibrary(customLibrary)
-      renderGrid()
-      deps.showToast(`Updated "${rec.name}"`)
-    })
-    actions.appendChild(updateBtn)
-
-    const delBtn = el('button', 'Delete', 'recipe-delete-btn')
-    delBtn.addEventListener('click', async () => {
-      const choice = await deps.showDialog(
-        'Delete Custom Recipe',
-        `Delete "${rec.name}" from your Custom Library?`,
-        [{ label: 'Cancel' }, { label: 'Delete', primary: true }],
-      )
-      if (choice !== 1) return
-      customLibrary = deleteCustomRecipe(customLibrary, rec.id)
-      saveCustomLibrary(customLibrary)
-      renderGrid()
-      deps.showToast(`Deleted "${rec.name}"`)
-    })
-    actions.appendChild(delBtn)
+    moreWrap.appendChild(moreBtn)
+    actions.appendChild(moreWrap)
 
     card.appendChild(actions)
     return card
@@ -292,14 +329,15 @@ export function initRecipeLibraryModal(deps: RecipeLibraryDeps): RecipeLibraryCo
       addBtn.addEventListener('click', () => {
         const store = deps.getStore()
         if (hasLocalDuplicate(store, rec.name, rec.values, deps.getWorkingCopies())) {
-          deps.log(`"${rec.name}" is already in Local presets`)
+          deps.showToast(`"${rec.name}" is already in Local recipes`)
           return
         }
         const id = addLocalPreset(store, rec.name, rec.values)
         deps.flushSaveLocal()
         deps.selectPreset(id)
         close()
-        deps.log(`Added "${rec.name}" to Local presets`)
+        deps.showToast(`Added "${rec.name}" to Local recipes`)
+        deps.log(`Added "${rec.name}" to Local recipes`)
       })
       actions.appendChild(addBtn)
 
@@ -323,19 +361,20 @@ export function initRecipeLibraryModal(deps: RecipeLibraryDeps): RecipeLibraryCo
 
   deps.clearCustomBtn.addEventListener('click', async () => {
     if (customLibrary.length === 0) {
-      await deps.showDialog('Custom Recipes', 'Your Custom Recipe Library is already empty.', [{ label: 'OK', primary: true }])
+      deps.showToast('Saved Recipes is already empty')
       return
     }
     const choice = await deps.showDialog(
-      'Clear Custom Recipes',
-      `Remove all ${customLibrary.length} custom recipe(s) from the Recipe Library? Built-in recipes, Local Presets, and Camera Backups will be preserved.`,
-      [{ label: 'Cancel' }, { label: 'Clear', primary: true }],
+      'Clear Saved Recipes',
+      `Remove all ${customLibrary.length} saved recipe(s) from the Recipe Library? Built-in recipes, Local recipes, and Camera Backups will be preserved.`,
+      [{ label: 'Cancel' }, { label: 'Clear', danger: true }],
     )
     if (choice !== 1) return
     customLibrary = []
     saveCustomLibrary(customLibrary)
     renderGrid()
-    deps.log('Cleared Custom Recipe Library')
+    deps.showToast('Cleared saved recipes')
+    deps.log('Cleared Saved Recipes')
   })
 
   deps.searchInput.addEventListener('input', renderGrid)

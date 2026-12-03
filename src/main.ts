@@ -8,9 +8,9 @@ import {
   NO_COLOR_SIMS,
   MONOCHROME_TONE_SIMS,
   WBMode, WBModeLabels,
-  WB_KELVIN_PRESETS, nearestKelvinIndex,
+  clampKelvin,
   evThirdStepToMillistops,
-  DynRangeLabels,
+  DynRange, DynRangeLabels,
   GrainStrengthLabels,
   GrainSizeLabels,
   ColorChromeLabels,
@@ -84,7 +84,12 @@ import {
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 
-// Left sidebar
+// Left sidebar & desktop edge resize rails
+const appEl = document.querySelector('.app') as HTMLElement
+const edgeRailLeft = $('edge-rail-left')
+const edgeRailRight = $('edge-rail-right')
+const btnToggleLeft = $<HTMLButtonElement>('btn-toggle-left')
+const btnToggleRight = $<HTMLButtonElement>('btn-toggle-right')
 const statusEl = $('status')
 const cameraNameEl = $('camera-name')
 const cameraBatteryEl = $('camera-battery')
@@ -99,7 +104,10 @@ const btnFolderPrev = $<HTMLButtonElement>('btn-folder-prev')
 const btnFolderNext = $<HTMLButtonElement>('btn-folder-next')
 const btnFolderLast = $<HTMLButtonElement>('btn-folder-last')
 const folderCounterEl = $('folder-counter')
+const recentDetailsEl = $<HTMLDetailsElement>('recent-details')
 const recentFilesEl = $('recent-files')
+const sidebarBottomBar = $('sidebar-bottom-bar')
+const autoRenderRow = $('auto-render-row')
 const autoRenderCheckbox = $<HTMLInputElement>('auto-render')
 const btnRender = $<HTMLButtonElement>('btn-render')
 const btnFullRender = $<HTMLButtonElement>('btn-full-render')
@@ -110,6 +118,9 @@ const shortcutsOverlay = $('shortcuts-overlay')
 const shortcutsClose = $<HTMLButtonElement>('shortcuts-close')
 const settingsOverlay = $('settings-overlay')
 const settingsClose = $<HTMLButtonElement>('settings-close')
+const settingsTabsEl = $('settings-tabs')
+const settingsBackupCamNote = $('settings-backup-cam-note')
+const settingsDiagCamNote = $('settings-diag-cam-note')
 const btnSnapshotBackup = $<HTMLButtonElement>('btn-snapshot-backup')
 const btnExportBackup = $<HTMLButtonElement>('btn-export-backup')
 const btnImportBackup = $<HTMLButtonElement>('btn-import-backup')
@@ -135,7 +146,17 @@ const btnSavePresets = $<HTMLButtonElement>('btn-save-preset')
 // Right sidebar — preset bar
 const presetBarName = $<HTMLInputElement>('preset-bar-name')
 const presetDirtyEl = $('preset-dirty')
+const btnResetAsShot = $<HTMLButtonElement>('btn-reset-as-shot')
 const btnRevertPreset = $<HTMLButtonElement>('btn-revert-preset')
+const tryBarActions = $('try-bar-actions')
+const btnTryAddLocal = $<HTMLButtonElement>('btn-try-add-local')
+const trySlotSelect = $<HTMLSelectElement>('try-slot-select')
+const btnTryDismiss = $<HTMLButtonElement>('btn-try-dismiss')
+const offlineControlsHint = $('offline-controls-hint')
+const wbShiftToggle = $<HTMLButtonElement>('wb-shift-toggle')
+const wbShiftPadWrap = $('wb-shift-pad-wrap')
+const drpLockNote = $('drp-lock-note')
+const lensModOptGroup = $('lens-mod-opt-group')
 
 // Canvas
 const resultPanel = $('result-panel')
@@ -148,7 +169,12 @@ const splitLabelLeft = $('split-label-left')
 const splitLabelRight = $('split-label-right')
 const previewStatus = $('preview-status')
 const canvasEmpty = $('canvas-empty')
-const canvasEmptyText = $('canvas-empty-text')
+const emptyDisconnectedEl = $('empty-disconnected')
+const emptyConnectedEl = $('empty-connected')
+const btnEmptyConnect = $<HTMLButtonElement>('btn-empty-connect')
+const btnEmptyLibrary = $<HTMLButtonElement>('btn-empty-library')
+const btnEmptyRaf = $<HTMLButtonElement>('btn-empty-raf')
+const btnEmptyFolder = $<HTMLButtonElement>('btn-empty-folder')
 const compareToggle = $('compare-toggle')
 const compareOriginal = $('compare-original')
 const compareConverted = $('compare-converted')
@@ -180,6 +206,8 @@ const filmstripToggle = $<HTMLButtonElement>('filmstrip-toggle')
 const filmstripList = $('filmstrip-list')
 const btnBatchConvert = $<HTMLButtonElement>('btn-batch-convert')
 const btnLoadSidecar = $<HTMLButtonElement>('btn-load-sidecar')
+const filmstripMoreAnchor = $('filmstrip-more-anchor')
+const btnFilmstripMore = $<HTMLButtonElement>('btn-filmstrip-more')
 const filmstripFiltersEl = $('filmstrip-filters')
 const btnCullPick = $<HTMLButtonElement>('btn-cull-pick')
 const btnCullReject = $<HTMLButtonElement>('btn-cull-reject')
@@ -247,6 +275,7 @@ const smoothSkinSelect = $<HTMLSelectElement>('smooth-skin')
 const previewModeSelect      = $<HTMLSelectElement>('preview-mode')
 const outputFormatSelect     = $<HTMLSelectElement>('output-format')
 const outputSizeSelect       = $<HTMLSelectElement>('output-size')
+const outputSizeHint         = $('output-size-hint')
 const outputQualitySelect    = $<HTMLSelectElement>('output-quality')
 const outputQualityGroup     = $('output-quality-group')
 const outputColorSpaceSelect = $<HTMLSelectElement>('output-colorspace')
@@ -374,35 +403,64 @@ function log(msg: string) {
 
 let qualifyModal: ReturnType<typeof initQualifyModal> | null = null
 
+function updateOfflineControlsHint() {
+  const connected = camera?.connected ?? false
+  offlineControlsHint.hidden = connected || Boolean(activeId) || Boolean(tryingRecipeName)
+}
+
 function updateUI() {
   const connected = camera?.connected ?? false
   const rafReady = camera?.rafLoaded ?? false
+  const webUsbOk = USBTransport.isSupported()
+  const hasDirPicker = typeof window.showDirectoryPicker === 'function'
 
   statusEl.className = `camera-status-dot ${connected ? 'on' : 'off'}`
   statusEl.title = connected ? 'Connected' : 'Disconnected'
-  cameraNameEl.textContent = connected ? camera!.modelName : 'No camera connected'
+  cameraNameEl.textContent = connected ? camera!.modelName : 'No camera'
   cameraNameEl.classList.toggle('offline', !connected)
   if (!connected) cameraBatteryEl.hidden = true
 
-  btnConnect.disabled = connected || !USBTransport.isSupported()
+  btnConnect.hidden = connected
+  btnConnect.disabled = connected || !webUsbOk
+  btnDisconnect.hidden = !connected
   btnDisconnect.disabled = !connected
   btnScanProps.disabled = !connected
-  btnQualifyUsb.disabled = !USBTransport.isSupported()
+  btnQualifyUsb.disabled = !webUsbOk
   btnNativeBackup.disabled = !connected
   btnNativeRestore.disabled = !connected
+  settingsBackupCamNote.hidden = connected
+  settingsDiagCamNote.hidden = connected
+
+  const hasAnyRecipe = store.slotCount > 0 || getUnslottedIds(store).some(id => store.presets.get(id)?.origin === 'local')
+  btnSnapshotBackup.disabled = !hasAnyRecipe
+
   btnSelectRaf.disabled = !connected
-  btnOpenFolder.hidden = typeof window.showDirectoryPicker !== 'function'
+  btnOpenFolder.hidden = !hasDirPicker
   btnOpenFolder.disabled = !connected
 
-  // Show preview button when RAF is loaded and auto-preview is off;
-  // always show on-demand full render button when RAF is loaded.
+  // Guided empty states
+  emptyDisconnectedEl.hidden = connected
+  emptyConnectedEl.hidden = !connected
+  btnEmptyConnect.disabled = !webUsbOk
+  btnEmptyFolder.hidden = !hasDirPicker
+
+  // Contextual exposure for RAF-only controls
+  sidebarBottomBar.hidden = !rafReady
+  autoRenderRow.hidden = !rafReady
   btnRender.hidden = !rafReady || autoRenderCheckbox.checked
   btnFullRender.hidden = !rafReady
+  btnRecipeCard.hidden = !rafReady
+  outputSummaryPill.hidden = !rafReady
+  lensModOptGroup.hidden = !rafReady
 
-  // Canvas empty state text
-  canvasEmptyText.textContent = connected ? 'Load a RAF file to preview' : 'Connect to camera to begin'
+  updateOfflineControlsHint()
   qualifyModal?.refreshConnectionState()
 }
+
+btnEmptyConnect.addEventListener('click', () => btnConnect.click())
+btnEmptyLibrary.addEventListener('click', () => recipeLibrary.open())
+btnEmptyRaf.addEventListener('click', () => btnSelectRaf.click())
+btnEmptyFolder.addEventListener('click', () => btnOpenFolder.click())
 
 let lastResultBlob: Blob | null = null
 let originalPreviewMode: string | null = null
@@ -420,8 +478,9 @@ function clearPinnedA() {
   }
   pinnedALabel = ''
   btnPinA.classList.remove('active')
-  btnPinA.textContent = 'Pin A'
+  btnPinA.textContent = 'Pin for A/B'
   compareOriginal.textContent = 'Original'
+  compareConverted.textContent = 'Edited'
 }
 
 function getCompareLeftUrl(): string | null {
@@ -446,8 +505,8 @@ function updateSplitOverlay() {
   compareClip.style.clipPath = `inset(0 ${100 - splitPct}% 0 0)`
   splitDivider.style.left = `${splitPct}%`
   splitLabelLeft.textContent = pinnedABlobUrl ? `A: ${pinnedALabel}` : 'Original'
-  const rawBase = rafFileName ? rafFileName.replace(/\.raf$/i, '') : 'Converted'
-  splitLabelRight.textContent = pinnedABlobUrl ? `B: ${rawBase}` : 'Converted'
+  const rawBase = rafFileName ? rafFileName.replace(/\.raf$/i, '') : 'Edited'
+  splitLabelRight.textContent = pinnedABlobUrl ? `B: ${rawBase}` : 'Edited'
 }
 
 const previewCache = new PreviewCache(25)
@@ -505,7 +564,7 @@ function ensureOriginalMatchesPreviewMode() {
   const overrides = getPreviewProfileOverrides()
   // Use cancellable: false so refreshing Original never cancels a queued user preview
   const opts: ConvertOptions = { ...getPreviewConvertOptions(), cancellable: false }
-  const token = beginRenderStatus('Updating Original...')
+  const token = beginRenderStatus('Updating Original\u2026')
 
   originalRefreshPromise = camera.reconvert(
     (base) => patchProfile(base, overrides),
@@ -606,8 +665,9 @@ btnPinA.addEventListener('click', () => {
   const rawBase = rafFileName ? rafFileName.replace(/\.raf$/i, '') : ''
   pinnedALabel = getDefaultRecipeCardName() || rawBase || 'Recipe A'
   btnPinA.classList.add('active')
-  btnPinA.textContent = 'Pinned A'
+  btnPinA.textContent = 'Unpin A'
   compareOriginal.textContent = 'Pinned A'
+  compareConverted.textContent = 'Current'
   setSplitCompare(true)
   log(`Pinned "${pinnedALabel}" as A for comparison`)
 })
@@ -668,6 +728,7 @@ function applyZoomTransform() {
   compareOverlayImg.style.transform = tf
   zebraCanvas.style.transform = tf
   previewStage.classList.toggle('zoomed', zoomLevel > 1)
+  zoomPill.classList.toggle('zoomed', zoomLevel > 1)
   zoomPill.textContent = zoomLevel <= 1 ? 'Fit' : `${Math.round(zoomLevel * 100)}%`
 }
 
@@ -1044,6 +1105,7 @@ async function addToRecent(name: string, handle: FileSystemFileHandle, thumbData
 /** Render the recent files list. */
 function renderRecentFiles() {
   recentFilesEl.replaceChildren()
+  recentDetailsEl.hidden = recentFiles.length === 0
   for (const f of recentFiles) {
     const item = document.createElement('div')
     item.className = 'recent-file'
@@ -1065,6 +1127,8 @@ function renderRecentFiles() {
     const del = document.createElement('button')
     del.className = 'recent-delete'
     del.textContent = '\u00d7'
+    del.setAttribute('aria-label', 'Remove from recent files')
+    del.title = 'Remove from recent files'
     del.addEventListener('click', (e) => { e.stopPropagation(); removeRecentEntry(f.name); renderRecentFiles() })
     item.appendChild(del)
 
@@ -1089,7 +1153,7 @@ async function loadRecentFile(f: RecentFile) {
 
   // Try to read from the stored handle
   if (!f.handle) {
-    await showDialog('File Unavailable', `"${f.name}" has no stored file handle. Removing from recent files.`, [{ label: 'OK', primary: true }])
+    await showDialog('File Unavailable', `"${f.name}" can no longer be reopened automatically. Removing it from Recent Files.`, [{ label: 'OK', primary: true }])
     removeRecentEntry(f.name)
     return
   }
@@ -1146,7 +1210,7 @@ async function doLoadRaf(cancellable = false) {
   const fileName = rafFileName
   const fileHandle = currentFileHandle
 
-  showLoading(`Loading ${fileName}...`)
+  showLoading(`Loading ${fileName}\u2026`)
 
   try {
     const previewMode = previewModeSelect.value
@@ -1181,6 +1245,7 @@ async function doLoadRaf(cancellable = false) {
     if (camera.baseProfile) {
       updateProcessorRanges(isXProcessor5(camera.baseProfile))
       capturedMaxDR = getCapturedMaxDR(camera.baseProfile)
+      exifStrip.textContent = formatExifSummary(lastParsedExif, { maxDR: capturedMaxDR })
       const baseLmo = readD185Param(camera.baseProfile, D185Idx.LensModulationOpt)
       lensModOptSelect.value = baseLmo === 2 ? '2' : '1'
       const values = cameraProfileToUIValues(camera.baseProfile)
@@ -1257,6 +1322,9 @@ function updateOutputQualityVisibility() {
   const fmt = parseInt(outputFormatSelect.value)
   const isTiff = fmt === FileType.TIFF8 || fmt === FileType.TIFF16
   outputQualityGroup.hidden = isTiff
+  outputSizeSelect.disabled = isTiff
+  outputSizeHint.hidden = !isTiff
+  outputSizeSelect.title = isTiff ? 'TIFF exports always use full sensor resolution.' : ''
 }
 
 function updateOutputSummaryPill() {
@@ -1267,9 +1335,9 @@ function updateOutputSummaryPill() {
   const fmtLabel = FileTypeLabels[fmt] ?? 'JPEG'
   const sizeLabel = ImageSizeLabels[size] ?? 'L 3:2'
   const parts = isTiff
-    ? [fmtLabel, sizeLabel]
+    ? [fmtLabel, 'Full res']
     : [fmtLabel, sizeLabel, ImageQualityLabels[qual] ?? 'Fine']
-  outputSummaryPill.textContent = parts.join(' · ')
+  outputSummaryPill.textContent = `${parts.join(' · ')} \u25be`
 }
 
 function setSelectIfValid(select: HTMLSelectElement, val: unknown) {
@@ -1280,6 +1348,136 @@ function setSelectIfValid(select: HTMLSelectElement, val: unknown) {
   }
 }
 
+const LEFT_SIDEBAR_DEFAULT = 280
+const LEFT_SIDEBAR_MIN = 210
+const LEFT_SIDEBAR_MAX = 380
+const LEFT_COLLAPSE_THRESHOLD = 150
+
+const RIGHT_SIDEBAR_DEFAULT = 320
+const RIGHT_SIDEBAR_MIN = 270
+const RIGHT_SIDEBAR_MAX = 440
+const RIGHT_COLLAPSE_THRESHOLD = 180
+
+let leftSidebarCollapsed = false
+let rightSidebarCollapsed = false
+let leftSidebarWidth = LEFT_SIDEBAR_DEFAULT
+let rightSidebarWidth = RIGHT_SIDEBAR_DEFAULT
+
+function clampSidebarWidth(val: unknown, min: number, max: number, fallback: number): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback
+  return Math.max(min, Math.min(max, Math.round(val)))
+}
+
+function applySidebarLayout(persist = true) {
+  appEl.style.setProperty('--sidebar-left-w', `${leftSidebarWidth}px`)
+  appEl.style.setProperty('--sidebar-right-w', `${rightSidebarWidth}px`)
+  appEl.classList.toggle('left-collapsed', leftSidebarCollapsed)
+  appEl.classList.toggle('right-collapsed', rightSidebarCollapsed)
+
+  btnToggleLeft.setAttribute('aria-expanded', String(!leftSidebarCollapsed))
+  btnToggleLeft.setAttribute('aria-label', leftSidebarCollapsed ? 'Expand left sidebar' : 'Collapse left sidebar')
+  btnToggleLeft.title = leftSidebarCollapsed ? 'Expand left sidebar ([)' : 'Collapse left sidebar ([)'
+  btnToggleLeft.textContent = leftSidebarCollapsed ? '\u25b8' : '\u25c2'
+
+  btnToggleRight.setAttribute('aria-expanded', String(!rightSidebarCollapsed))
+  btnToggleRight.setAttribute('aria-label', rightSidebarCollapsed ? 'Expand right sidebar' : 'Collapse right sidebar')
+  btnToggleRight.title = rightSidebarCollapsed ? 'Expand right sidebar (])' : 'Collapse right sidebar (])'
+  btnToggleRight.textContent = rightSidebarCollapsed ? '\u25c2' : '\u25b8'
+
+  if (persist) savePrefs()
+}
+
+function wireSidebarEdgeRail(
+  side: 'left' | 'right',
+  rail: HTMLElement,
+  toggleBtn: HTMLButtonElement,
+) {
+  const minW = side === 'left' ? LEFT_SIDEBAR_MIN : RIGHT_SIDEBAR_MIN
+  const maxW = side === 'left' ? LEFT_SIDEBAR_MAX : RIGHT_SIDEBAR_MAX
+  const defaultW = side === 'left' ? LEFT_SIDEBAR_DEFAULT : RIGHT_SIDEBAR_DEFAULT
+  const collapseAt = side === 'left' ? LEFT_COLLAPSE_THRESHOLD : RIGHT_COLLAPSE_THRESHOLD
+
+  let dragging = false
+  let didDrag = false
+  let startX = 0
+
+  const onPointerMove = (e: PointerEvent) => {
+    if (!dragging) return
+    if (!didDrag) {
+      if (Math.abs(e.clientX - startX) < 4) return
+      didDrag = true
+      rail.classList.add('dragging')
+      appEl.classList.add('resizing-sidebar')
+    }
+    const rawW = side === 'left' ? e.clientX : window.innerWidth - e.clientX
+    if (rawW < collapseAt) {
+      if (side === 'left') leftSidebarCollapsed = true
+      else rightSidebarCollapsed = true
+    } else {
+      const clamped = Math.max(minW, Math.min(maxW, Math.round(rawW)))
+      if (side === 'left') {
+        leftSidebarCollapsed = false
+        leftSidebarWidth = clamped
+      } else {
+        rightSidebarCollapsed = false
+        rightSidebarWidth = clamped
+      }
+    }
+    applySidebarLayout(false)
+  }
+
+  const endDrag = () => {
+    if (!dragging) return
+    dragging = false
+    window.removeEventListener('pointermove', onPointerMove)
+    window.removeEventListener('pointerup', endDrag)
+    window.removeEventListener('pointercancel', endDrag)
+    rail.classList.remove('dragging')
+    appEl.classList.remove('resizing-sidebar')
+    if (didDrag) {
+      savePrefs()
+      // Clear didDrag after any synchronous post-pointerup click event
+      setTimeout(() => { didDrag = false }, 0)
+    }
+  }
+
+  rail.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || mobileQuery.matches) return
+    startX = e.clientX
+    didDrag = false
+    dragging = true
+    window.addEventListener('pointermove', onPointerMove)
+    window.addEventListener('pointerup', endDrag)
+    window.addEventListener('pointercancel', endDrag)
+  })
+
+  rail.addEventListener('dblclick', (e) => {
+    if (mobileQuery.matches || e.target === toggleBtn) return
+    if (side === 'left') {
+      leftSidebarCollapsed = false
+      leftSidebarWidth = defaultW
+    } else {
+      rightSidebarCollapsed = false
+      rightSidebarWidth = defaultW
+    }
+    applySidebarLayout(true)
+  })
+
+  toggleBtn.addEventListener('click', (e) => {
+    e.stopPropagation()
+    if (didDrag) {
+      didDrag = false
+      return
+    }
+    if (side === 'left') leftSidebarCollapsed = !leftSidebarCollapsed
+    else rightSidebarCollapsed = !rightSidebarCollapsed
+    applySidebarLayout(true)
+  })
+}
+
+wireSidebarEdgeRail('left', edgeRailLeft, btnToggleLeft)
+wireSidebarEdgeRail('right', edgeRailRight, btnToggleRight)
+
 function loadPrefs() {
   outputFormatSelect.value = String(FileType.JPEG)
   outputSizeSelect.value = String(ImageSize.L_3x2)
@@ -1288,6 +1486,10 @@ function loadPrefs() {
   zebraHiColorInput.value = DEFAULT_ZEBRA_HI
   zebraLoColorInput.value = DEFAULT_ZEBRA_LO
   zebraEnabled = false
+  leftSidebarCollapsed = false
+  rightSidebarCollapsed = false
+  leftSidebarWidth = LEFT_SIDEBAR_DEFAULT
+  rightSidebarWidth = RIGHT_SIDEBAR_DEFAULT
   try {
     const raw = localStorage.getItem(PREFS_KEY) ?? localStorage.getItem(LEGACY_OUTPUT_PREFS_KEY)
     if (raw) {
@@ -1309,10 +1511,19 @@ function loadPrefs() {
       if (typeof p.zebraLoColor === 'string' && /^#[0-9a-f]{6}$/i.test(p.zebraLoColor)) {
         zebraLoColorInput.value = p.zebraLoColor
       }
+      if (typeof p.leftSidebarCollapsed === 'boolean') {
+        leftSidebarCollapsed = p.leftSidebarCollapsed
+      }
+      if (typeof p.rightSidebarCollapsed === 'boolean') {
+        rightSidebarCollapsed = p.rightSidebarCollapsed
+      }
+      leftSidebarWidth = clampSidebarWidth(p.leftSidebarWidth, LEFT_SIDEBAR_MIN, LEFT_SIDEBAR_MAX, LEFT_SIDEBAR_DEFAULT)
+      rightSidebarWidth = clampSidebarWidth(p.rightSidebarWidth, RIGHT_SIDEBAR_MIN, RIGHT_SIDEBAR_MAX, RIGHT_SIDEBAR_DEFAULT)
     }
   } catch {
     // Ignore malformed storage
   }
+  applySidebarLayout(false)
   btnZebra.classList.toggle('active', zebraEnabled)
   updateOutputQualityVisibility()
   updateOutputSummaryPill()
@@ -1332,6 +1543,10 @@ function savePrefs() {
       zebraEnabled,
       zebraHiColor: zebraHiColorInput.value,
       zebraLoColor: zebraLoColorInput.value,
+      leftSidebarCollapsed,
+      rightSidebarCollapsed,
+      leftSidebarWidth,
+      rightSidebarWidth,
     }))
   } catch {
     // Ignore storage errors
@@ -1399,18 +1614,18 @@ function getDiagnosticsRows(): Array<[string, string]> {
   const hasPresets = camera.supportedProperties.has(0xD18C)
   const hasRawConv = camera.supportedProperties.has(0xD185)
   const caps = [
-    hasPresets ? 'Presets' : null,
-    hasRawConv ? 'RAW Conv' : null,
+    hasPresets ? 'Recipes' : null,
+    hasRawConv ? 'RAW Conversion' : null,
   ].filter(Boolean).join(', ') || 'Basic'
   const proc = cameraIsXP5 === null
     ? (cameraIopCode || 'Unknown')
-    : `${cameraIsXP5 ? 'X-Processor 5' : 'Pre-XP5'}${cameraIopCode ? ` (${cameraIopCode})` : ''}`
+    : `${cameraIsXP5 ? 'X-Processor 5' : 'X-Processor 4 or earlier'}${cameraIopCode ? ` (${cameraIopCode})` : ''}`
   return [
     ['Model', camera.modelName || 'Unknown'],
     ['Firmware', cameraFirmware || 'Unknown'],
     ['Processor', proc],
     ['Battery', cameraBatteryPct !== null ? `${cameraBatteryPct}%` : 'N/A'],
-    ['Capabilities', `${caps} (${camera.supportedProperties.size} props)`],
+    ['Capabilities', `${caps} (${camera.supportedProperties.size} properties)`],
     ['App Version', `v${__APP_VERSION__}`],
   ]
 }
@@ -1444,8 +1659,8 @@ btnCopySupport.addEventListener('click', () => {
 btnClearHistory.addEventListener('click', async () => {
   const choice = await showDialog(
     'Clear History & Cache',
-    'Clear recent files, preview cache, filmstrip thumbnails, culling flags, and per-photo edits? Your Local Presets and Camera Backups will be preserved.',
-    [{ label: 'Cancel' }, { label: 'Clear', primary: true }],
+    'Clear recent files, preview cache, filmstrip thumbnails, culling flags, and per-photo edits? Your Local Recipes and Camera Backups will be preserved.',
+    [{ label: 'Cancel' }, { label: 'Clear', danger: true }],
   )
   if (choice !== 1) return
   await clearAllRecent()
@@ -1454,14 +1669,15 @@ btnClearHistory.addEventListener('click', async () => {
   try { localStorage.removeItem('filmkit:cull') } catch { /* ignore */ }
   for (const hook of historyClearHooks) hook()
   renderFilmstrip()
+  showToast('History and cache cleared')
   log('Cleared history, culling flags, and preview cache')
 })
 
 btnResetSettings.addEventListener('click', async () => {
   const choice = await showDialog(
     'Reset Settings',
-    'Reset all preview, render output, and overlay settings back to defaults?',
-    [{ label: 'Cancel' }, { label: 'Reset', primary: true }],
+    'Reset all preview, export output, and overlay settings back to defaults?',
+    [{ label: 'Cancel' }, { label: 'Reset', danger: true }],
   )
   if (choice !== 1) return
   try {
@@ -1472,13 +1688,35 @@ btnResetSettings.addEventListener('click', async () => {
   autoRenderCheckbox.checked = true
   loadPrefs()
   updateUI()
+  showToast('Settings reset to defaults')
   log('Settings reset to defaults')
 })
 
-// Settings modal open/close
-function openSettingsModal() {
+// Settings modal tabs & open/close
+type SettingsTab = 'output' | 'backups' | 'advanced'
+
+function setSettingsTab(tab: SettingsTab) {
+  settingsTabsEl.querySelectorAll<HTMLButtonElement>('.settings-tab').forEach((btn) => {
+    const active = btn.dataset.settingsTab === tab
+    btn.classList.toggle('active', active)
+    btn.setAttribute('aria-selected', String(active))
+  })
+  settingsOverlay.querySelectorAll<HTMLElement>('.settings-tab-panel').forEach((panel) => {
+    panel.hidden = panel.dataset.settingsPanel !== tab
+  })
+}
+
+settingsTabsEl.addEventListener('click', (e) => {
+  const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('.settings-tab')
+  const tab = btn?.dataset.settingsTab as SettingsTab | undefined
+  if (tab) setSettingsTab(tab)
+})
+
+function openSettingsModal(tab?: SettingsTab) {
+  if (tab) setSettingsTab(tab)
   renderBackupList()
   renderDiagnostics()
+  updateUI()
   settingsOverlay.classList.add('visible')
 }
 
@@ -1507,8 +1745,8 @@ const { renderBackupList, restoreBackup } = initBackupPanel({
 function closeSettingsModal() {
   settingsOverlay.classList.remove('visible')
 }
-btnSettings.addEventListener('click', openSettingsModal)
-outputSummaryPill.addEventListener('click', openSettingsModal)
+btnSettings.addEventListener('click', () => openSettingsModal())
+outputSummaryPill.addEventListener('click', () => openSettingsModal('output'))
 
 function getDefaultRecipeCardName(): string {
   if (!activeId) return tryingRecipeName ?? ''
@@ -1563,6 +1801,28 @@ wireModalDismiss(shortcutsOverlay, shortcutsClose, dialogOverlay, closeShortcuts
 // ? opens/closes shortcut cheat sheet; Ctrl/Cmd+S triggers full Render & Download
 document.addEventListener('keydown', (e) => {
   if (isEditableTarget(e.target, true)) return
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && !anyModalOpen() && !mobileQuery.matches) {
+    if (e.key === '[') {
+      e.preventDefault()
+      leftSidebarCollapsed = !leftSidebarCollapsed
+      applySidebarLayout(true)
+      return
+    }
+    if (e.key === ']') {
+      e.preventDefault()
+      rightSidebarCollapsed = !rightSidebarCollapsed
+      applySidebarLayout(true)
+      return
+    }
+    if (e.key.toLowerCase() === 'h') {
+      e.preventDefault()
+      const collapseBoth = !leftSidebarCollapsed || !rightSidebarCollapsed
+      leftSidebarCollapsed = collapseBoth
+      rightSidebarCollapsed = collapseBoth
+      applySidebarLayout(true)
+      return
+    }
+  }
   if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
     if (shortcutsOverlay.classList.contains('visible')) {
       e.preventDefault()
@@ -1598,6 +1858,7 @@ const recipeLibrary = initRecipeLibraryModal({
   getWorkingCopies: () => workingCopies,
   getCurrentUIValues,
   getDefaultRecipeName: getDefaultRecipeCardName,
+  canSaveCurrent: () => Boolean(activeId || tryingRecipeName || camera?.rafLoaded),
   tryRecipe: (name, values, isCustom) => {
     activeId = null
     tryingRecipeName = name
@@ -1605,9 +1866,10 @@ const recipeLibrary = initRecipeLibraryModal({
     updateDRConstraints()
     renderPresetList()
     updatePresetBar()
+    updateOfflineControlsHint()
     pushHistory(getCurrentUIValues())
     schedulePreview()
-    log(isCustom ? `Trying custom recipe "${name}"` : `Trying recipe "${name}"`)
+    log(isCustom ? `Trying saved recipe "${name}"` : `Trying recipe "${name}"`)
   },
   selectPreset,
   flushSaveLocal,
@@ -1683,13 +1945,12 @@ for (const [key, s] of Object.entries(sliders)) {
   s.input.addEventListener('input', () => {
     const val = parseFloat(s.input.value)
     if (key === 'wbColorTemp') {
-      const k = WB_KELVIN_PRESETS[Math.round(val)] ?? WB_KELVIN_PRESETS[24]
-      s.display.textContent = k + 'K'
+      s.display.textContent = clampKelvin(val) + 'K'
     } else if (key === 'exposure') {
       const ev = evThirdStepToMillistops(val) / 1000
-      s.display.textContent = (ev >= 0 ? '+' : '') + ev.toFixed(1)
+      s.display.textContent = (ev > 0 ? '+' : '') + ev.toFixed(1)
     } else {
-      s.display.textContent = (val >= 0 ? '+' : '') + val.toString()
+      s.display.textContent = (val > 0 ? '+' : '') + val.toString()
     }
   })
 }
@@ -1706,6 +1967,12 @@ function updateMonoControls() {
   monoWCGroup.hidden = !hasMonoTone
   monoMGGroup.hidden = true
 }
+
+function setWbShiftPadOpen(open: boolean) {
+  wbShiftPadWrap.hidden = !open
+  wbShiftToggle.setAttribute('aria-expanded', String(open))
+}
+wbShiftToggle.addEventListener('click', () => setWbShiftPadOpen(wbShiftPadWrap.hidden))
 
 const wbShiftPad = createShiftPad({
   canvas: $<HTMLCanvasElement>('wb-shift-pad'),
@@ -1749,9 +2016,10 @@ const monoShiftPad = createShiftPad({
 
 filmSimSelect.addEventListener('change', updateMonoControls)
 
-// Adjust tone and monochromatic slider ranges & steps for X-Processor 5 vs older bodies
+// Adjust tone step and monochromatic slider ranges for X-Processor 5 vs older bodies
+// Highlight/Shadow range is -2.0..+4.0 on all bodies (0.5 steps on XP5, integer on older).
 function updateProcessorRanges(xp5: boolean) {
-  const toneMin = xp5 ? '-4' : '-2'
+  const toneMin = '-2'
   const toneStep = xp5 ? '0.5' : '1'
   sliders.highlights.input.min = toneMin
   sliders.highlights.input.step = toneStep
@@ -1772,6 +2040,7 @@ function updateDRPControls() {
   dynRangeSelect.disabled = active
   sliders.highlights.input.disabled = active
   sliders.shadows.input.disabled = active
+  drpLockNote.hidden = !active
 }
 
 /**
@@ -1796,12 +2065,34 @@ function updateDRConstraints() {
     opt.textContent = blocked ? `${labels[optVal]} (Requires ${reqLabel} RAW)` : labels[optVal]
   }
 
+  const supportsHdr = !isCameraPreset && maxDR !== null && maxDR >= 800
+
+  // Auto (0xFFFF) is only valid in C1–C7 camera slots (not in 0xD185 RAW conversion)
+  const drAutoOpt = Array.from(dynRangeSelect.options).find(o => parseInt(o.value) === DynRange.Auto)
+  if (drAutoOpt) {
+    drAutoOpt.hidden = !isCameraPreset
+    drAutoOpt.disabled = !isCameraPreset
+  }
+
+  // DR 800% (HDR) is only valid on multi-frame HDR800+ RAFs (hidden on regular RAFs & camera slots)
+  const dr800Opt = Array.from(dynRangeSelect.options).find(o => parseInt(o.value) === DynRange.DR800)
+  if (dr800Opt) {
+    dr800Opt.hidden = !supportsHdr
+    dr800Opt.disabled = !supportsHdr
+  }
+
   // Plus (HDR800+) is only valid on multi-frame HDR800+ RAFs (hidden on regular RAFs & camera slots)
   const plusOpt = Array.from(dRangePriSelect.options).find(o => parseInt(o.value) === DRangePriority.Plus)
   if (plusOpt) {
-    const supportsHdr = !isCameraPreset && maxDR !== null && maxDR >= 800
     plusOpt.hidden = !supportsHdr
     plusOpt.disabled = !supportsHdr
+  }
+
+  // Auto (0x8000) is only valid in C1–C7 camera slots (not in 0xD185 RAW conversion)
+  const autoOpt = Array.from(dRangePriSelect.options).find(o => parseInt(o.value) === DRangePriority.Auto)
+  if (autoOpt) {
+    autoOpt.hidden = !isCameraPreset
+    autoOpt.disabled = !isCameraPreset
   }
 }
 
@@ -1834,8 +2125,7 @@ function setGrainEffectUI(combined: number) {
 // ==========================================================================
 
 function getSelectedKelvin(): number {
-  const idx = parseInt(sliders.wbColorTemp.input.value)
-  return WB_KELVIN_PRESETS[idx] ?? WB_KELVIN_PRESETS[24]
+  return clampKelvin(parseInt(sliders.wbColorTemp.input.value) || 6300)
 }
 
 function getSelectedExposureMillistops(): number {
@@ -1882,7 +2172,7 @@ function applyToUI(name: string, vals: Readonly<PresetUIValues>) {
   filmSimSelect.value = vals.filmSimulation ? String(vals.filmSimulation) : ''
   updateMonoControls()
   wbModeSelect.value = String(vals.whiteBalance)
-  dynRangeSelect.value = vals.dynamicRange ? String(vals.dynamicRange) : ''
+  dynRangeSelect.value = String(vals.dynamicRange)
   dRangePriSelect.value = String(vals.dRangePriority)
   updateDRPControls()
   setGrainEffectUI(vals.grainEffect)
@@ -1904,6 +2194,7 @@ function applyToUI(name: string, vals: Readonly<PresetUIValues>) {
   setSlider('wbShiftR', vals.wbShiftR)
   setSlider('wbShiftB', vals.wbShiftB)
   wbShiftPad.setValue(vals.wbShiftR, vals.wbShiftB)
+  if (vals.wbShiftR !== 0 || vals.wbShiftB !== 0) setWbShiftPadOpen(true)
   monoShiftPad.setValue(vals.monoWC, vals.monoMG)
 
   presetBarName.value = name
@@ -1914,7 +2205,7 @@ function setSlider(key: string, value: number) {
   const s = sliders[key as keyof typeof sliders]
   if (!s) return
   if (key === 'wbColorTemp') {
-    s.input.value = String(nearestKelvinIndex(value))
+    s.input.value = String(clampKelvin(value))
   } else if (key === 'exposure') {
     s.input.value = String(Math.max(-9, Math.min(9, Math.round(value * 3))))
   } else {
@@ -2085,7 +2376,7 @@ function makePresetActions(): HTMLElement {
   exportBtn.disabled = !activeId && store.slotCount === 0
   attachDropdown(exportAnchor, exportBtn, [
     { label: 'Download .filmkit', onClick: () => exportPreset(), disabled: !activeId },
-    { label: 'Export .FP1 (X RAW Studio)', onClick: () => exportPresetFp1(), disabled: !activeId },
+    { label: 'Export X RAW Studio (.FP1)', onClick: () => exportPresetFp1(), disabled: !activeId },
     { label: 'Copy Link', onClick: () => copyShareLink(), disabled: !activeId },
     { label: 'Export All (Camera)', onClick: () => exportAllCameraSlots(), disabled: store.slotCount === 0 },
   ])
@@ -2126,6 +2417,7 @@ function renderPresetList() {
     const dn = displayName(rafId)
     name.textContent = isPresetDirty(rafId) ? dn + ' *' : dn
 
+    item.appendChild(el('span', '\u22ee\u22ee', 'preset-drag-handle'))
     item.appendChild(slot)
     item.appendChild(name)
     item.addEventListener('click', () => selectPreset(rafId))
@@ -2139,7 +2431,7 @@ function renderPresetList() {
   if (store.slotCount > 0) {
     const header = document.createElement('div')
     header.className = rafId ? 'preset-divider' : 'preset-divider preset-divider-first'
-    header.textContent = 'On Camera'
+    header.textContent = 'Camera Slots'
     presetListEl.appendChild(header)
   }
 
@@ -2166,6 +2458,7 @@ function renderPresetList() {
       name.classList.add('preset-name-empty')
     }
 
+    if (pid) item.appendChild(el('span', '\u22ee\u22ee', 'preset-drag-handle'))
     item.appendChild(slot)
     item.appendChild(name)
 
@@ -2177,12 +2470,13 @@ function renderPresetList() {
     presetListEl.appendChild(item)
   }
 
-  // "Save Presets in Camera" button — right below camera slots
+  // "Save to Camera" button — right below camera slots (only visible when dirty)
   if (store.slotCount > 0) {
     presetListEl.appendChild(savePresetWrap)
+    presetListEl.appendChild(el('div', 'Drag recipes between C1\u2013C7 and Local', 'preset-drag-hint'))
   }
 
-  // Section 2: Local presets — entire section is a drop target for camera/raf → local copy
+  // Section 2: Local recipes — entire section is a drop target for camera/raf → local copy
   const unslotted = getUnslottedIds(store).filter(id => {
     const p = store.presets.get(id)
     return p && p.origin !== 'raf' // RAF preset shown in its own section
@@ -2205,10 +2499,6 @@ function renderPresetList() {
       item.draggable = true
       item.dataset.presetId = pid
 
-      const spacer = document.createElement('span')
-      spacer.className = 'preset-slot'
-      spacer.textContent = ''
-
       const name = document.createElement('span')
       name.className = 'preset-name'
       const dn = displayName(pid)
@@ -2217,13 +2507,14 @@ function renderPresetList() {
       const del = document.createElement('button')
       del.className = 'preset-delete'
       del.textContent = '\u00d7'
-      del.title = 'Delete preset'
+      del.title = 'Delete recipe'
+      del.setAttribute('aria-label', 'Delete recipe')
       del.addEventListener('click', (e) => {
         e.stopPropagation()
         deleteLocalPreset(pid)
       })
 
-      item.appendChild(spacer)
+      item.appendChild(el('span', '\u22ee\u22ee', 'preset-drag-handle'))
       item.appendChild(name)
       item.appendChild(del)
       item.addEventListener('click', () => selectPreset(pid))
@@ -2239,9 +2530,9 @@ function renderPresetList() {
   }
 }
 
-/** Create a new local preset from current UI values. */
+/** Create a new local recipe from current UI values. */
 function addNewPreset() {
-  const base = 'New Preset'
+  const base = 'New Recipe'
   let name = base
   let n = 1
   const localNames = getLocalNames(store, workingCopies)
@@ -2332,7 +2623,7 @@ function copyShareLink() {
   const values = wc?.values ?? preset?.values
   if (!values) return
 
-  recipeLibrary.copyRecipeUrlToClipboard(name, values, true)
+  recipeLibrary.copyRecipeUrlToClipboard(name, values, false)
 }
 
 /**
@@ -2576,27 +2867,92 @@ async function handlePasteImport() {
   log(`Imported preset: "${presetName}"`)
 }
 
-pasteCancelBtn.addEventListener('click', hidePasteOverlay)
+wireModalDismiss(pasteOverlay, pasteCancelBtn, dialogOverlay, hidePasteOverlay)
 pasteImportBtn.addEventListener('click', handlePasteImport)
+
+btnTryAddLocal.addEventListener('click', () => {
+  if (!tryingRecipeName) return
+  const name = tryingRecipeName
+  const values = getCurrentUIValues()
+  if (hasLocalDuplicate(store, name, values, workingCopies)) {
+    showToast(`"${name}" is already in Local recipes`)
+    return
+  }
+  const id = addLocalPreset(store, name, values)
+  flushSaveLocal()
+  selectPreset(id, false)
+  showToast(`Added "${name}" to Local recipes`)
+  log(`Added "${name}" to Local recipes`)
+})
+
+trySlotSelect.addEventListener('change', () => {
+  if (!tryingRecipeName || !trySlotSelect.value) return
+  const slotIdx = parseInt(trySlotSelect.value)
+  const slotId = store.slotMap[slotIdx]
+  trySlotSelect.value = ''
+  if (!slotId) return
+  const name = tryingRecipeName
+  workingCopies.set(slotId, { name, values: getCurrentUIValues() })
+  selectPreset(slotId, false)
+  showToast(`Staged "${name}" in C${slotIdx + 1}`)
+  log(`Staged "${name}" in C${slotIdx + 1}`)
+})
+
+btnTryDismiss.addEventListener('click', () => {
+  tryingRecipeName = null
+  if (store.rafPresetId && store.presets.has(store.rafPresetId)) {
+    selectPreset(store.rafPresetId)
+  } else {
+    updatePresetBar()
+    updateOfflineControlsHint()
+  }
+})
 
 /** Update the preset bar (right sidebar header). */
 function updatePresetBar() {
   if (activeId) {
     tryingRecipeName = null
     presetBarName.disabled = false
+    tryBarActions.hidden = true
     const dirty = isPresetDirty(activeId)
     presetDirtyEl.classList.toggle('visible', dirty)
     btnRevertPreset.classList.toggle('visible', dirty)
-  } else {
-    presetBarName.value = tryingRecipeName ? `Trying '${tryingRecipeName}'` : 'No preset selected'
+  } else if (tryingRecipeName) {
+    presetBarName.value = `Trying "${tryingRecipeName}"`
     presetBarName.disabled = true
     presetDirtyEl.classList.remove('visible')
     btnRevertPreset.classList.remove('visible')
+    tryBarActions.hidden = false
+    if (store.slotCount > 0) {
+      trySlotSelect.hidden = false
+      trySlotSelect.replaceChildren()
+      const ph = el('option', 'Slot\u2026')
+      ph.value = ''
+      trySlotSelect.appendChild(ph)
+      for (let i = 0; i < store.slotCount; i++) {
+        const opt = el('option', `C${i + 1}`)
+        opt.value = String(i)
+        trySlotSelect.appendChild(opt)
+      }
+    } else {
+      trySlotSelect.hidden = true
+    }
+  } else {
+    presetBarName.value = 'No recipe selected'
+    presetBarName.disabled = true
+    presetDirtyEl.classList.remove('visible')
+    btnRevertPreset.classList.remove('visible')
+    tryBarActions.hidden = true
   }
 
-  const dirty = isAnythingDirty(store, workingCopies)
-  savePresetWrap.hidden = store.slotCount === 0
-  btnSavePresets.disabled = !dirty
+  const dirtySlots = getDirtySlots(store, workingCopies)
+  const dirtyCount = dirtySlots.length
+  savePresetWrap.hidden = store.slotCount === 0 || dirtyCount === 0
+  btnSavePresets.disabled = dirtyCount === 0
+  btnSavePresets.textContent = dirtyCount > 0
+    ? `Save ${dirtyCount} slot${dirtyCount === 1 ? '' : 's'} to Camera`
+    : 'Save to Camera'
+  updateOfflineControlsHint()
 }
 
 // ==========================================================================
@@ -2796,7 +3152,7 @@ async function doPreview(force = false) {
   }
 
   needsRenderText.classList.remove('visible')
-  const token = beginRenderStatus('Previewing...')
+  const token = beginRenderStatus('Previewing\u2026')
   let errorText: string | undefined
 
   try {
@@ -2826,7 +3182,7 @@ async function doFullRender() {
   if (!camera?.rafLoaded) return
 
   btnFullRender.disabled = true
-  const token = beginRenderStatus('Rendering full output...')
+  const token = beginRenderStatus('Exporting photo\u2026')
   let errorText: string | undefined
 
   try {
@@ -2992,13 +3348,31 @@ for (const { el, field } of CONTROL_FIELDS) {
 
 function updateModifiedIndicators() {
   const current = getCurrentUIValues()
+  const modifiedFields = new Set<keyof PresetUIValues>()
   for (const { el, field } of CONTROL_FIELDS) {
     const group = el.closest('.control')
     if (!group) continue
     const modified = asShotValues !== null && Math.abs(current[field] - asShotValues[field]) > 1e-6
     group.classList.toggle('modified', modified)
+    if (modified) modifiedFields.add(field)
+  }
+  const count = modifiedFields.size
+  btnResetAsShot.hidden = count === 0
+  btnResetAsShot.classList.toggle('visible', count > 0)
+  if (count > 0) {
+    btnResetAsShot.textContent = `Reset ${count}`
   }
 }
+
+btnResetAsShot.addEventListener('click', () => {
+  if (!asShotValues) return
+  applyToUI(presetBarName.value, asShotValues)
+  updateDRConstraints()
+  pushHistory(getCurrentUIValues())
+  checkDirty()
+  schedulePreview()
+  showToast('Reset to As Shot')
+})
 
 // Attach to all controls — preview + dirty detection + history
 const allSelects = [filmSimSelect, wbModeSelect, dynRangeSelect, dRangePriSelect, grainStrengthSelect, grainSizeSelect, colorChromeSelect, ccFxBlueSelect, smoothSkinSelect]
@@ -3025,7 +3399,7 @@ if (!USBTransport.isSupported()) {
 // ==========================================================================
 
 btnConnect.addEventListener('click', async () => {
-  showLoading('Connecting...')
+  showLoading('Connecting\u2026')
   log('--- Connecting ---')
 
   camera = new FujiCamera(log)
@@ -3074,7 +3448,7 @@ btnConnect.addEventListener('click', async () => {
     'Then disconnect and reconnect.',
   )
 
-  showLoading('Loading presets...')
+  showLoading('Loading recipes\u2026')
   try {
     const scanned = await camera.scanPresets()
     if (scanned.length === 0 && camera.supportedProperties.has(0xD18C)) {
@@ -3303,7 +3677,7 @@ btnSavePresets.addEventListener('click', async () => {
   if (choice !== 1) return
 
   btnSavePresets.disabled = true
-  showLoading('Saving presets...')
+  showLoading('Saving recipes\u2026')
   stopHeartbeat()
   let allOk = true
 
@@ -3321,8 +3695,8 @@ btnSavePresets.addEventListener('click', async () => {
       const baseRaw = store.rawSettings.get(slotIdx) ?? undefined
       const rawProps = translateUIToPresetProps(values, baseRaw)
 
-      showLoading(`Saving C${slotIdx + 1}: "${name}"...`)
-      log(`Writing C${slotIdx + 1}: "${name}"...`)
+      showLoading(`Saving C${slotIdx + 1}: "${name}"\u2026`)
+      log(`Writing C${slotIdx + 1}: "${name}"\u2026`)
 
       const result = await camera.writePreset(slotIdx + 1, name, rawProps)
 
@@ -3349,8 +3723,8 @@ btnSavePresets.addEventListener('click', async () => {
       const wasRafActive = activeId !== null && activeId === store.rafPresetId
 
       // Re-scan to refresh store from actual camera state
-      showLoading('Verifying...')
-      log('Re-scanning presets to confirm...')
+      showLoading('Verifying\u2026')
+      log('Re-scanning recipes to confirm\u2026')
       try {
         const scanned = await camera.scanPresets()
         store = createStoreFromScan(scanned)
@@ -3375,6 +3749,7 @@ btnSavePresets.addEventListener('click', async () => {
           updatePresetBar()
         }
 
+        showToast('Saved to camera')
         log('Save complete')
       } catch (err) {
         log(`Re-scan error: ${err}`)
@@ -3391,7 +3766,7 @@ btnSavePresets.addEventListener('click', async () => {
 btnScanProps.addEventListener('click', async () => {
   if (!camera) return
   btnScanProps.disabled = true
-  btnScanProps.textContent = 'Scanning...'
+  btnScanProps.textContent = 'Scanning\u2026'
 
   try {
     // Dump supported operations (especially vendor 0x9xxx)
@@ -3435,8 +3810,8 @@ btnScanProps.addEventListener('click', async () => {
   } catch (err) {
     log(`Scan error: ${err}`)
   } finally {
-    btnScanProps.textContent = 'Dump Props'
-    btnScanProps.disabled = false
+    btnScanProps.textContent = 'Inspect Camera Properties'
+    btnScanProps.disabled = !camera?.connected
   }
 })
 
@@ -3802,7 +4177,8 @@ function syncFilmstripActive() {
 
 function updateFolderNavUI() {
   const hasFolder = folderHandle !== null && folderEntries.length > 0
-  folderNavEl.hidden = !hasFolder
+  // Hide duplicate sidebar folder nav when the bottom filmstrip is active
+  folderNavEl.hidden = true
   if (!hasFolder) {
     filmstripWrap.hidden = true
     return
@@ -3848,9 +4224,54 @@ function updateSidecarButton() {
     btnLoadSidecar.hidden = true
     return
   }
-  btnLoadSidecar.textContent = `Load ${sidecar.ext} sidecar`
+  btnLoadSidecar.textContent = `Load X RAW Studio Edit (${sidecar.ext})`
   btnLoadSidecar.hidden = false
 }
+
+// Mobile filmstrip overflow menu (Batch Export & X RAW Studio sidecar)
+let closeFilmstripMore: (() => void) | null = null
+btnFilmstripMore.addEventListener('click', (e) => {
+  e.stopPropagation()
+  if (closeFilmstripMore) {
+    closeFilmstripMore()
+    return
+  }
+  const menu = el('div', undefined, 'filmstrip-more-menu')
+  const dismiss = () => {
+    menu.remove()
+    document.removeEventListener('click', onOutside)
+    if (closeFilmstripMore === dismiss) closeFilmstripMore = null
+  }
+  const onOutside = (ev: MouseEvent) => {
+    if (!filmstripMoreAnchor.contains(ev.target as Node)) dismiss()
+  }
+
+  const batchItem = el('button', 'Batch Export\u2026')
+  batchItem.type = 'button'
+  batchItem.addEventListener('click', (ev) => {
+    ev.stopPropagation()
+    dismiss()
+    openBatchModal()
+  })
+  menu.appendChild(batchItem)
+
+  if (!btnLoadSidecar.hidden) {
+    const sidecarItem = el('button', btnLoadSidecar.textContent || 'Load X RAW Studio Edit (.FP2)')
+    sidecarItem.type = 'button'
+    sidecarItem.addEventListener('click', (ev) => {
+      ev.stopPropagation()
+      dismiss()
+      btnLoadSidecar.click()
+    })
+    menu.appendChild(sidecarItem)
+  }
+
+  filmstripMoreAnchor.appendChild(menu)
+  closeFilmstripMore = dismiss
+  setTimeout(() => {
+    if (closeFilmstripMore === dismiss) document.addEventListener('click', onOutside)
+  }, 0)
+})
 
 btnLoadSidecar.addEventListener('click', async () => {
   const entry = folderIndex >= 0 ? folderEntries[folderIndex] : undefined
@@ -3978,6 +4399,7 @@ async function openFolderHandle(dir: FileSystemDirectoryHandle) {
   clearFilmstripThumbs()
   activePhotoName = null
   folderIndex = 0
+  recentDetailsEl.open = false
   renderFilmstrip()
   log(`Opened folder "${dir.name}" (${entries.length} RAFs${sidecars.size ? `, ${sidecars.size} sidecars` : ''})`)
   await loadFolderIndex(0)
@@ -4061,7 +4483,7 @@ function openBatchModal() {
   if (!camera || !folderHandle || folderEntries.length === 0) return
   saveCurrentPhotoEdits()
   batchRecipeSelect.replaceChildren()
-  const curOpt = el('option', 'Current UI Settings')
+  const curOpt = el('option', 'Current Adjustments')
   curOpt.value = '__current__'
   batchRecipeSelect.appendChild(curOpt)
 
@@ -4096,14 +4518,16 @@ function openBatchModal() {
 
 btnBatchConvert.addEventListener('click', openBatchModal)
 
-batchCancelBtn.addEventListener('click', () => {
+function closeBatchModal() {
   if (batchAbort) {
     batchAbort.abort()
-    batchStatusEl.textContent = 'Cancelling after current file...'
+    batchStatusEl.textContent = 'Cancelling after current file\u2026'
   } else {
     batchOverlay.classList.remove('visible')
   }
-})
+}
+
+wireModalDismiss(batchOverlay, batchCancelBtn, dialogOverlay, closeBatchModal)
 
 batchStartBtn.addEventListener('click', async () => {
   if (!camera || !folderHandle || folderEntries.length === 0 || batchAbort) return
@@ -4398,11 +4822,11 @@ function importFromUrlHash() {
   schedulePreview()
 
   if (res.duplicate) {
-    log(`'${res.recipe.name}' is already in Recipe Library`)
-    showDialog('Already in Recipe Library', `'${res.recipe.name}' is already in Recipe Library.`, [{ label: 'OK', primary: true }])
+    log(`"${res.recipe.name}" is already in Recipe Library`)
+    showToast(`"${res.recipe.name}" is already in Recipe Library`)
   } else {
-    log(`Added '${res.recipe.name}' to Recipe Library`)
-    showDialog('Recipe Library', `Added '${res.recipe.name}' to Recipe Library`, [{ label: 'OK', primary: true }])
+    log(`Added "${res.recipe.name}" to Recipe Library`)
+    showToast(`Added "${res.recipe.name}" to Recipe Library`)
   }
 }
 importFromUrlHash()
@@ -4415,7 +4839,6 @@ log('FilmKit Studio ready. Connect your camera to begin.')
 // ==========================================================================
 
 const mobileTabs = document.getElementById('mobile-tabs')
-const appEl = document.querySelector('.app') as HTMLElement
 
 mobileTabs?.addEventListener('click', (e) => {
   const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-panel]')

@@ -159,7 +159,7 @@ export function initRecipeCardModal(deps: RecipeCardModalDeps): void {
           imageQuality: effectiveQuality,
           colorSpace: parseInt(deps.outputColorSpaceSelect.value) || ColorSpace.sRGB,
         }
-        deps.downloadBtn.textContent = 'Rendering full-res...'
+        deps.downloadBtn.textContent = 'Exporting full-res\u2026'
         const fullBytes = await camera.reconvert(
           (base) => patchProfile(base, { ...deps.getSettings(), ...jpegOverrides }),
           { fullResolution: true, thumbnail: false, timeoutMs: 60_000, cancellable: false },

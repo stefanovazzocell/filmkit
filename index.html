@@ -10,11 +10,11 @@
   <link rel="apple-touch-icon" href="/icon-192.png">
   <link rel="manifest" href="/manifest.json">
   <title>FilmKit Studio</title>
-  <meta name="description" content="Web-based darkroom and preset studio for Fujifilm X-series cameras - live in-camera RAW conversion, recipe management, folder culling, and batch export over WebUSB, with offline PWA support.">
+  <meta name="description" content="Web-based darkroom and recipe studio for Fujifilm X-series cameras - live in-camera RAW conversion, recipe management, folder culling, and batch export over WebUSB, with offline PWA support.">
 
   <!-- Open Graph -->
   <meta property="og:title" content="FilmKit Studio">
-  <meta property="og:description" content="Web-based darkroom and preset studio for Fujifilm X-series cameras. In-camera RAW conversion, recipe management, culling, and batch export over WebUSB.">
+  <meta property="og:description" content="Web-based darkroom and recipe studio for Fujifilm X-series cameras. In-camera RAW conversion, recipe management, culling, and batch export over WebUSB.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://filmkit.rkt.one">
   <meta property="og:image" content="https://filmkit.rkt.one/og-image.png">
@@ -23,23 +23,23 @@
 <body>
   <!-- Window-wide drag-and-drop overlay -->
   <div class="drop-overlay" id="drop-overlay">
-    <div class="drop-overlay-box">Drop .RAF, folder, or preset file</div>
+    <div class="drop-overlay-box">Drop .RAF, folder, or recipe file</div>
   </div>
   <div class="toast" id="toast" aria-live="polite"></div>
 
   <!-- Loading overlay -->
   <div class="loading-overlay" id="loading-overlay">
     <div class="loading-spinner"></div>
-    <div class="loading-text" id="loading-text">Connecting...</div>
+    <div class="loading-text" id="loading-text">Connecting&hellip;</div>
   </div>
 
   <!-- Paste import overlay -->
   <div class="paste-overlay" id="paste-overlay">
     <div class="paste-box">
       <div class="paste-title">Import from Text</div>
-      <input type="text" class="paste-name-input" id="paste-name" placeholder="Preset name">
+      <input type="text" class="paste-name-input" id="paste-name" placeholder="Recipe name">
       <textarea class="paste-textarea" id="paste-text" rows="12"
-        placeholder="Paste preset text or .filmkit JSON here..."></textarea>
+        placeholder="Paste recipe text or .filmkit JSON here&hellip;"></textarea>
       <div class="paste-hint">
         Accepts .filmkit JSON or recipe text (e.g. from
         <a href="https://fujixweekly.com/" target="_blank" rel="noopener">Fuji X Weekly</a>).
@@ -52,17 +52,17 @@
     </div>
   </div>
 
-  <!-- Batch Convert modal -->
+  <!-- Batch Export modal -->
   <div class="dialog-overlay" id="batch-overlay">
     <div class="dialog-box">
-      <div class="dialog-title">Batch Convert Folder</div>
+      <div class="dialog-title">Batch Export Folder</div>
       <div class="settings-grid">
         <div class="control">
-          <label for="batch-recipe">Recipe / Settings</label>
+          <label for="batch-recipe">Recipe</label>
           <select id="batch-recipe"></select>
         </div>
         <div class="control">
-          <label for="batch-scope">Photos to Convert</label>
+          <label for="batch-scope">Photos to Export</label>
           <select id="batch-scope">
             <option value="all" selected>All photos in folder</option>
             <option value="picked">Picked only (P)</option>
@@ -87,7 +87,7 @@
       </div>
       <div class="dialog-actions">
         <button id="batch-cancel">Cancel</button>
-        <button id="batch-start" class="primary">Start Batch</button>
+        <button id="batch-start" class="primary">Start Export</button>
       </div>
     </div>
   </div>
@@ -103,14 +103,14 @@
         </div>
       </div>
       <div class="recipe-toolbar">
-        <input type="search" id="recipe-search" class="paste-name-input recipe-search" placeholder="Search recipes, authors, film sims...">
-        <select id="recipe-sim-filter" class="recipe-sim-filter">
+        <input type="search" id="recipe-search" class="paste-name-input recipe-search" placeholder="Search recipes, authors, film sims&hellip;">
+        <select id="recipe-sim-filter" class="recipe-sim-filter" aria-label="Filter by film simulation">
           <option value="">All Film Sims</option>
         </select>
       </div>
       <div class="recipe-chips" id="recipe-chips">
         <button type="button" class="recipe-chip active" data-tag="all">All</button>
-        <button type="button" class="recipe-chip" data-tag="custom">Custom</button>
+        <button type="button" class="recipe-chip" data-tag="custom">Saved</button>
         <button type="button" class="recipe-chip" data-tag="color">Color</button>
         <button type="button" class="recipe-chip" data-tag="bw">B&amp;W</button>
         <button type="button" class="recipe-chip" data-tag="daylight">Daylight</button>
@@ -194,31 +194,42 @@
       </div>
       <div class="shortcuts-group">
         <div class="settings-section-title">Editing &amp; Export</div>
-        <div class="shortcut-row"><span>Render &amp; Download</span><kbd>Ctrl/Cmd + S</kbd></div>
-        <div class="shortcut-row"><span>Undo / Redo</span><kbd>Ctrl/Cmd + Z / Shift+Z</kbd></div>
-        <div class="shortcut-row"><span>Copy Settings</span><kbd>Ctrl/Cmd + Shift + C</kbd></div>
-        <div class="shortcut-row"><span>Paste Settings</span><kbd>Ctrl/Cmd + Shift + V</kbd></div>
+        <div class="shortcut-row"><span>Export Photo</span><kbd>Ctrl/Cmd + S</kbd></div>
+        <div class="shortcut-row"><span>Undo / Redo</span><kbd>Ctrl/Cmd + Z / Shift+Z / Y</kbd></div>
+        <div class="shortcut-row"><span>Copy Adjustments</span><kbd>Ctrl/Cmd + Shift + C</kbd></div>
+        <div class="shortcut-row"><span>Paste Adjustments</span><kbd>Ctrl/Cmd + Shift + V</kbd></div>
+        <div class="shortcut-row"><span>Reset control to As Shot</span><kbd>Double-click slider / label</kbd></div>
+        <div class="shortcut-row"><span>Adjust 2D shift pad</span><kbd>Arrows / 0 to reset</kbd></div>
       </div>
       <div class="shortcuts-group">
-        <div class="settings-section-title">Folder &amp; Culling</div>
+        <div class="settings-section-title">Folder &amp; Navigation</div>
         <div class="shortcut-row"><span>Previous / Next photo</span><kbd>&larr; / &rarr;</kbd></div>
         <div class="shortcut-row"><span>Pick / Reject / Unflag</span><kbd>P / X / U</kbd></div>
         <div class="shortcut-row"><span>Star rating (0 clears)</span><kbd>1 &ndash; 5 / 0</kbd></div>
+        <div class="shortcut-row"><span>Toggle left / right sidebar</span><kbd>[ / ]</kbd></div>
+        <div class="shortcut-row"><span>Toggle both sidebars</span><kbd>H</kbd></div>
+        <div class="shortcut-row"><span>Close modal</span><kbd>Esc</kbd></div>
         <div class="shortcut-row"><span>Show this cheat sheet</span><kbd>?</kbd></div>
       </div>
     </div>
   </div>
 
-  <!-- Settings & Diagnostics modal -->
+  <!-- Settings modal -->
   <div class="dialog-overlay" id="settings-overlay">
     <div class="settings-box">
       <div class="settings-header">
-        <div class="dialog-title">Settings &amp; Diagnostics</div>
+        <div class="dialog-title">Settings</div>
         <button id="settings-close">Close</button>
       </div>
 
-      <div>
-        <div class="settings-section-title">Preview &amp; Output</div>
+      <div class="settings-tabs" id="settings-tabs" role="tablist">
+        <button type="button" class="settings-tab active" role="tab" aria-selected="true" data-settings-tab="output">Output &amp; Display</button>
+        <button type="button" class="settings-tab" role="tab" aria-selected="false" data-settings-tab="backups">Camera &amp; Backups</button>
+        <button type="button" class="settings-tab" role="tab" aria-selected="false" data-settings-tab="advanced">Advanced</button>
+      </div>
+
+      <!-- Tab 1: Output & Display -->
+      <div class="settings-tab-panel" id="settings-panel-output" data-settings-panel="output" role="tabpanel">
         <div class="settings-grid">
           <div class="control">
             <label for="preview-mode">Preview Quality</label>
@@ -229,15 +240,18 @@
             </select>
           </div>
           <div class="control">
-            <label for="output-format">Render Format</label>
+            <label for="output-format">Export Format</label>
             <select id="output-format"></select>
           </div>
-          <div class="control">
-            <label for="output-size">Render Size</label>
+          <div class="control" id="output-size-group">
+            <div class="control-label">
+              <label for="output-size">Export Size</label>
+              <span class="range-value" id="output-size-hint" hidden>Full res (TIFF)</span>
+            </div>
             <select id="output-size"></select>
           </div>
           <div class="control" id="output-quality-group">
-            <label for="output-quality">Render Quality</label>
+            <label for="output-quality">Export Quality</label>
             <select id="output-quality"></select>
           </div>
           <div class="control">
@@ -257,56 +271,70 @@
         </div>
       </div>
 
-      <div>
-        <div class="settings-section-title">Backups &amp; Snapshots</div>
-        <div class="log-actions">
-          <button id="btn-snapshot-backup" class="log-btn">Snapshot Camera</button>
-          <button id="btn-export-backup" class="log-btn">Export Backup</button>
-          <button id="btn-import-backup" class="log-btn">Import Backup</button>
+      <!-- Tab 2: Camera & Backups -->
+      <div class="settings-tab-panel" id="settings-panel-backups" data-settings-panel="backups" role="tabpanel" hidden>
+        <div class="settings-block">
+          <div class="settings-section-title">Recipe Snapshots (JSON)</div>
+          <p class="settings-helper">Saves C1&ndash;C7 camera slots and local recipes to this browser or a file.</p>
+          <div class="log-actions">
+            <button id="btn-snapshot-backup" class="log-btn">Save Snapshot</button>
+            <button id="btn-export-backup" class="log-btn">Export JSON</button>
+            <button id="btn-import-backup" class="log-btn">Import JSON</button>
+          </div>
+          <div id="backup-list" class="backup-list"></div>
         </div>
-        <div class="log-actions">
-          <button id="btn-native-backup" class="log-btn" disabled title="Download the camera's full native FUJIFILMX-BACKUP (.dat) file over USB">Camera Backup (.dat)</button>
-          <button id="btn-native-restore" class="log-btn" disabled title="Restore a native FUJIFILMX-BACKUP (.dat) file to the connected camera">Restore Camera (.dat)</button>
-        </div>
-        <div id="backup-list" class="backup-list"></div>
-      </div>
 
-      <details class="settings-details" id="diag-details">
-        <summary class="settings-details-summary">Camera Diagnostics</summary>
-        <dl id="diag-list" class="diag-list"></dl>
-        <div class="log-actions">
-          <button id="btn-copy-support" class="log-btn">Copy Support Report</button>
-          <button id="btn-scan-props" class="log-btn">Dump Props</button>
-          <button id="btn-qualify-usb" class="log-btn" title="Test C7 USB writes (with optional power-cycle check) and download FujiKit-compatible evidence JSON">Qualify USB Writes…</button>
-        </div>
-      </details>
-
-      <div>
-        <div class="settings-section-title">Data &amp; Reset</div>
-        <div class="log-actions">
-          <button id="btn-clear-history" class="log-btn">Clear History &amp; Cache</button>
-          <button id="btn-clear-custom-recipes" class="log-btn">Clear Custom Recipes</button>
-          <button id="btn-reset-settings" class="log-btn danger">Reset Settings</button>
+        <div class="settings-block settings-block-divider">
+          <div class="settings-section-title">Full Camera Settings (.dat)</div>
+          <p class="settings-helper">Backs up or restores all camera menus, buttons, and custom slots over USB.</p>
+          <div class="log-actions">
+            <button id="btn-native-backup" class="log-btn" disabled title="Download the camera's full native settings backup (.dat) over USB">Download .dat</button>
+            <button id="btn-native-restore" class="log-btn" disabled title="Restore a native camera settings backup (.dat) to the connected camera">Restore .dat</button>
+          </div>
+          <div id="settings-backup-cam-note" class="settings-inline-note">Requires connected camera</div>
         </div>
       </div>
 
-      <details class="settings-details" id="debug-log-details">
-        <summary class="settings-details-summary">Debug Log</summary>
-        <div class="log-actions">
-          <button id="btn-copy-log" class="log-btn">Copy Log</button>
-          <button id="btn-clear-log" class="log-btn">Clear</button>
+      <!-- Tab 3: Advanced -->
+      <div class="settings-tab-panel" id="settings-panel-advanced" data-settings-panel="advanced" role="tabpanel" hidden>
+        <div class="settings-block">
+          <div class="settings-section-title">Camera Diagnostics</div>
+          <dl id="diag-list" class="diag-list"></dl>
+          <div class="log-actions">
+            <button id="btn-copy-support" class="log-btn">Copy Support Report</button>
+            <button id="btn-scan-props" class="log-btn">Inspect Camera Properties</button>
+            <button id="btn-qualify-usb" class="log-btn" title="Test custom slot USB writes and download a compatibility report">Test USB Write Compatibility&hellip;</button>
+          </div>
+          <div id="settings-diag-cam-note" class="settings-inline-note">Connect camera to inspect properties</div>
         </div>
-        <div id="log"></div>
-      </details>
+
+        <div class="settings-block settings-block-divider">
+          <div class="settings-section-title">Data &amp; Reset</div>
+          <div class="log-actions">
+            <button id="btn-clear-history" class="log-btn">Clear History &amp; Cache</button>
+            <button id="btn-clear-custom-recipes" class="log-btn">Clear Saved Recipes</button>
+            <button id="btn-reset-settings" class="log-btn danger-ghost">Reset Settings</button>
+          </div>
+        </div>
+
+        <details class="settings-details" id="debug-log-details">
+          <summary class="settings-details-summary">Debug Log</summary>
+          <div class="log-actions">
+            <button id="btn-copy-log" class="log-btn">Copy Log</button>
+            <button id="btn-clear-log" class="log-btn">Clear</button>
+          </div>
+          <div id="log"></div>
+        </details>
+      </div>
     </div>
   </div>
 
-  <!-- USB Write Qualification modal -->
+  <!-- USB Write Compatibility Test modal -->
   <div class="dialog-overlay" id="qualify-overlay">
     <div class="settings-box qualify-modal-box">
       <div class="settings-header">
         <div class="qualify-header-left">
-          <div class="dialog-title">USB Write Qualification (C7)</div>
+          <div class="dialog-title">USB Write Compatibility Test</div>
           <span class="qualify-status-pill disconnected" id="qualify-status-pill">Camera Disconnected</span>
         </div>
         <button id="qualify-close">Close</button>
@@ -319,7 +347,7 @@
 
   <div class="app" data-panel="presets">
     <!-- ============================================================
-         LEFT SIDEBAR — connection, file, presets
+         LEFT SIDEBAR — pinned camera strip, recipes, files
          ============================================================ -->
     <div class="sidebar sidebar-left">
       <div class="sidebar-header sidebar-header-brand">
@@ -330,33 +358,29 @@
         </div>
       </div>
 
-      <div class="sidebar-scroll">
-        <!-- Connection -->
-        <div class="section">
-          <div class="camera-card" id="camera-card">
-            <div class="camera-card-row">
-              <span id="status" class="camera-status-dot off" title="Disconnected"></span>
-              <span id="camera-name" class="camera-name">No camera connected</span>
-              <span id="camera-battery" class="camera-battery" hidden></span>
-            </div>
-            <div class="connection-row">
-              <button id="btn-connect" class="primary">Connect</button>
-              <button id="btn-disconnect" class="danger" disabled>Disconnect</button>
-            </div>
-            <div class="warning-box camera-warning-box" id="browser-warning" hidden>
-              WebUSB not supported. Use Chrome, Edge, or Brave.
-            </div>
-          </div>
+      <!-- Pinned 1-row camera status strip -->
+      <div class="camera-strip" id="camera-card">
+        <div class="camera-strip-row">
+          <span id="status" class="camera-status-dot off" title="Disconnected"></span>
+          <span id="camera-name" class="camera-name offline">No camera</span>
+          <span id="camera-battery" class="camera-battery" hidden></span>
+          <button id="btn-connect" class="primary camera-strip-btn">Connect</button>
+          <button id="btn-disconnect" class="danger-ghost camera-strip-btn" hidden>Disconnect</button>
         </div>
+        <div class="warning-box camera-warning-box" id="browser-warning" hidden>
+          WebUSB not supported. Use Chrome, Edge, or Brave.
+        </div>
+      </div>
 
-        <!-- Presets -->
+      <div class="sidebar-scroll">
+        <!-- Recipes -->
         <div class="section">
-          <div class="section-title">Presets</div>
+          <div class="section-title">Recipes</div>
           <div id="preset-list" class="preset-list">
-            <div class="preset-empty">Connect camera to load presets</div>
+            <div class="preset-empty">Connect camera to load slots</div>
           </div>
           <div class="preset-actions" id="save-preset-wrap" hidden>
-            <button id="btn-save-preset" class="action" disabled>Save Presets in Camera</button>
+            <button id="btn-save-preset" class="action" disabled>Save to Camera</button>
           </div>
         </div>
 
@@ -364,8 +388,8 @@
         <div class="section">
           <div class="section-title">File</div>
           <div class="file-btn-row">
-            <button id="btn-select-raf" class="action" disabled>Open RAF</button>
-            <button id="btn-open-folder" class="action" disabled>Open Folder</button>
+            <button id="btn-select-raf" disabled>Open RAF</button>
+            <button id="btn-open-folder" disabled>Open Folder</button>
           </div>
           <div id="folder-nav" class="folder-nav" hidden>
             <button id="btn-folder-first" title="First RAF">|&#9664;</button>
@@ -374,19 +398,20 @@
             <button id="btn-folder-next" title="Next RAF (&#8594;)">&#9654;</button>
             <button id="btn-folder-last" title="Last RAF">&#9654;|</button>
           </div>
-          <div id="recent-files" class="recent-files"></div>
+          <details class="recent-details" id="recent-details" open hidden>
+            <summary class="recent-details-summary">Recent Files</summary>
+            <div id="recent-files" class="recent-files"></div>
+          </details>
         </div>
-
       </div>
 
       <div class="sidebar-settings-row">
-        <button id="btn-settings" class="btn-settings" title="Settings &amp; Diagnostics">&#9881; Settings &amp; Log</button>
-        <button id="btn-shortcuts" class="btn-shortcuts" title="Keyboard Shortcuts (?)">?</button>
+        <button id="btn-settings" class="btn-settings" title="Settings">&#9881; Settings</button>
+        <button id="btn-shortcuts" class="btn-shortcuts" title="Keyboard Shortcuts (?)" aria-label="Keyboard Shortcuts">?</button>
       </div>
 
       <footer class="app-footer">
-        <div>Fork by <a href="https://stefanovazzoler.com" target="_blank" rel="noopener">Stefano</a> · <a href="https://github.com/stefanovazzocell/filmkit" target="_blank" rel="noopener">Source on GitHub</a></div>
-        <div>Originally by <a href="https://eggrice.soy" target="_blank" rel="noopener">eggrice.soy</a></div>
+        Fork by <a href="https://stefanovazzoler.com" target="_blank" rel="noopener">Stefano</a> &middot; <a href="https://github.com/stefanovazzocell/filmkit" target="_blank" rel="noopener">GitHub</a> &middot; Orig. <a href="https://eggrice.soy" target="_blank" rel="noopener">eggrice.soy</a>
       </footer>
     </div>
 
@@ -394,8 +419,14 @@
          CANVAS — photo preview
          ============================================================ -->
     <div class="canvas-area">
+      <div class="sidebar-edge-rail sidebar-edge-rail-left" id="edge-rail-left" title="Drag to resize left sidebar (double-click to reset)">
+        <button type="button" id="btn-toggle-left" class="sidebar-edge-chevron" aria-label="Collapse left sidebar" aria-expanded="true" title="Collapse left sidebar ([)">&#9666;</button>
+      </div>
+      <div class="sidebar-edge-rail sidebar-edge-rail-right" id="edge-rail-right" title="Drag to resize right sidebar (double-click to reset)">
+        <button type="button" id="btn-toggle-right" class="sidebar-edge-chevron" aria-label="Collapse right sidebar" aria-expanded="true" title="Collapse right sidebar (])">&#9656;</button>
+      </div>
       <div class="needs-render">
-        <div id="needs-render-text" class="needs-render-text">Needs rendering</div>
+        <div id="needs-render-text" class="needs-render-text">Preview out of date</div>
       </div>
       <div class="preview-overlay">
         <div id="preview-status" class="preview-status"></div>
@@ -403,13 +434,29 @@
       <div id="original-badge" class="original-badge">ORIGINAL</div>
 
       <div class="canvas-empty" id="canvas-empty">
-        <em class="icon">&#9649;</em>
-        <p id="canvas-empty-text">Connect to camera to begin</p>
+        <div class="empty-state" id="empty-disconnected">
+          <em class="icon">&#9649;</em>
+          <p class="empty-title">Connect your Fujifilm camera</p>
+          <p class="empty-hint">Set camera to <strong>Network/USB Setting &rarr; Connection Mode &rarr; USB Raw Conv./Backup Restore</strong></p>
+          <div class="empty-actions">
+            <button type="button" id="btn-empty-connect" class="primary">Connect Camera</button>
+            <button type="button" id="btn-empty-library" class="empty-link-btn">Browse Recipe Library</button>
+          </div>
+        </div>
+        <div class="empty-state" id="empty-connected" hidden>
+          <em class="icon">&#9649;</em>
+          <p class="empty-title">Open a RAF file to preview</p>
+          <div class="empty-actions">
+            <button type="button" id="btn-empty-raf" class="primary">Open RAF</button>
+            <button type="button" id="btn-empty-folder">Open Folder</button>
+          </div>
+          <p class="empty-hint">Or drop a .RAF file or folder anywhere</p>
+        </div>
       </div>
 
       <div id="result-panel">
         <div class="preview-stage" id="preview-stage">
-          <img id="result-img" class="result-image" alt="Converted JPEG">
+          <img id="result-img" class="result-image" alt="Edited preview">
           <canvas id="zebra-overlay" class="media-overlay zebra-overlay" hidden></canvas>
           <div id="compare-clip" class="compare-clip" hidden>
             <img id="compare-overlay-img" class="media-overlay compare-overlay-img" alt="">
@@ -418,17 +465,17 @@
             <div class="split-handle"></div>
           </div>
           <span id="split-label-left" class="split-label split-label-left" hidden>Original</span>
-          <span id="split-label-right" class="split-label split-label-right" hidden>Converted</span>
+          <span id="split-label-right" class="split-label split-label-right" hidden>Edited</span>
         </div>
         <div class="result-bar">
           <div class="compare-toggle" id="compare-toggle">
             <span class="compare-toggle-option" id="compare-original">Original</span>
-            <span class="compare-toggle-option active" id="compare-converted">Converted</span>
+            <span class="compare-toggle-option active" id="compare-converted">Edited</span>
             <span class="compare-toggle-option" id="compare-split">Split</span>
           </div>
-          <button type="button" id="btn-pin-a" class="zoom-pill" title="Pin current look as A for side-by-side recipe comparison">Pin A</button>
+          <button type="button" id="btn-pin-a" class="zoom-pill" title="Pin current look as A for side-by-side recipe comparison">Pin for A/B</button>
+          <span class="result-bar-divider" aria-hidden="true"></span>
           <button type="button" id="btn-zebra" class="zoom-pill" title="Toggle Highlight/Shadow Clipping Zebra (J)">Zebra</button>
-          <button type="button" id="btn-recipe-card" class="zoom-pill" title="Export Shareable Card">Card</button>
           <button id="zoom-pill" class="zoom-pill" title="Click to toggle Fit / 100% (or double-click image)">Fit</button>
         </div>
         <div id="exif-strip" class="exif-strip"></div>
@@ -444,15 +491,18 @@
               <button type="button" class="filmstrip-filter-btn" data-filter="picked">Picked</button>
               <button type="button" class="filmstrip-filter-btn" data-filter="rated3">&#8805;3&#9733;</button>
             </div>
+            <div class="filmstrip-more-anchor" id="filmstrip-more-anchor">
+              <button type="button" id="btn-filmstrip-more" class="filmstrip-more-btn" aria-label="More folder actions" title="More folder actions">&#8943;</button>
+            </div>
             <div class="filmstrip-cull-bar" id="filmstrip-cull-bar">
-              <button type="button" id="btn-cull-pick" class="cull-btn" title="Pick (P)">&#10003;</button>
-              <button type="button" id="btn-cull-reject" class="cull-btn" title="Reject (X)">&#10005;</button>
-              <span class="cull-stars" id="cull-stars" title="Star rating (1–5, 0 to clear)"></span>
+              <button type="button" id="btn-cull-pick" class="cull-btn" title="Pick (P)" aria-label="Pick photo">&#10003;</button>
+              <button type="button" id="btn-cull-reject" class="cull-btn" title="Reject (X)" aria-label="Reject photo">&#10005;</button>
+              <span class="cull-stars" id="cull-stars" title="Star rating (1&ndash;5, 0 to clear)"></span>
             </div>
           </div>
           <div class="filmstrip-actions">
-            <button type="button" id="btn-load-sidecar" class="filmstrip-action" hidden>Load .FP2 sidecar</button>
-            <button type="button" id="btn-batch-convert" class="filmstrip-action">Batch Convert...</button>
+            <button type="button" id="btn-load-sidecar" class="filmstrip-action" hidden>Load X RAW Studio Edit (.FP2)</button>
+            <button type="button" id="btn-batch-convert" class="filmstrip-action">Batch Export&hellip;</button>
           </div>
         </div>
         <div id="filmstrip-list" class="filmstrip-list"></div>
@@ -463,11 +513,23 @@
          RIGHT SIDEBAR — conversion controls
          ============================================================ -->
     <div class="sidebar sidebar-right">
-      <!-- Preset context bar -->
+      <!-- Recipe context bar -->
       <div class="preset-bar">
-        <input id="preset-bar-name" class="preset-bar-name" value="No preset selected" disabled>
-        <span id="preset-dirty" class="preset-dirty">(*)</span>
-        <button id="btn-revert-preset" class="btn-revert">Revert</button>
+        <div class="preset-bar-main">
+          <input id="preset-bar-name" class="preset-bar-name" value="No recipe selected" aria-label="Recipe name" title="Click to rename" disabled>
+          <span id="preset-dirty" class="preset-dirty" title="Unsaved changes">*</span>
+          <button type="button" id="btn-reset-as-shot" class="btn-revert" hidden title="Reset all modified controls to As Shot">Reset</button>
+          <button type="button" id="btn-revert-preset" class="btn-revert">Revert</button>
+        </div>
+        <div class="try-bar-actions" id="try-bar-actions" hidden>
+          <button type="button" id="btn-try-add-local">+ Local</button>
+          <select id="try-slot-select" class="try-slot-select" aria-label="Stage recipe into camera slot"></select>
+          <button type="button" id="btn-try-dismiss" class="try-dismiss-btn" title="Dismiss previewed recipe" aria-label="Dismiss previewed recipe">&times;</button>
+        </div>
+      </div>
+
+      <div id="offline-controls-hint" class="offline-controls-hint" hidden>
+        Select a local recipe to edit offline, or connect a camera.
       </div>
 
       <div class="sidebar-scroll">
@@ -479,169 +541,180 @@
           </details>
         </div>
 
-        <!-- Film Simulation -->
-        <div class="section">
-          <div class="control">
-            <div class="control-label"><span>Film Simulation</span></div>
-            <select id="film-sim">
-              <option value="">As Shot</option>
-            </select>
+        <!-- Film & White Balance -->
+        <details class="control-group" open>
+          <summary class="control-group-summary">Film &amp; White Balance</summary>
+          <div class="control-group-body">
+            <div class="control">
+              <div class="control-label"><span>Film Simulation</span></div>
+              <select id="film-sim">
+                <option value="">As Shot</option>
+              </select>
+            </div>
+            <div class="control">
+              <div class="control-label"><span>White Balance</span></div>
+              <select id="wb-mode"></select>
+            </div>
+            <div class="control" id="wb-color-temp-group" hidden>
+              <div class="control-label">
+                <span>Color Temp</span>
+                <span class="range-value" id="wb-color-temp-val">6300K</span>
+              </div>
+              <input type="range" id="wb-color-temp" min="2500" max="10000" value="6300" step="100">
+            </div>
+            <div class="control" id="wb-shift-group">
+              <div class="control-label">
+                <span>WB Shift</span>
+                <button type="button" id="wb-shift-toggle" class="wb-shift-toggle" aria-expanded="false" title="Click to show or hide 2D WB Shift pad">
+                  <span class="range-value" id="wb-shift-readout">R:0 B:0</span>
+                  <span class="wb-shift-chevron" aria-hidden="true">&#9656;</span>
+                </button>
+              </div>
+              <div class="shift-pad-wrap" id="wb-shift-pad-wrap" hidden>
+                <canvas id="wb-shift-pad" class="shift-pad" tabindex="0" aria-label="White Balance Shift 2D Pad (Red/Cyan and Blue/Amber)" title="Drag or use arrow keys. Double-click to reset."></canvas>
+              </div>
+              <input type="range" id="wb-shift-r" min="-9" max="9" value="0" step="1" hidden>
+              <span id="wb-shift-r-val" hidden>0</span>
+              <input type="range" id="wb-shift-b" min="-9" max="9" value="0" step="1" hidden>
+              <span id="wb-shift-b-val" hidden>0</span>
+            </div>
           </div>
-        </div>
+        </details>
 
-        <!-- White Balance -->
-        <div class="section">
-          <div class="control">
-            <div class="control-label"><span>White Balance</span></div>
-            <select id="wb-mode"></select>
-          </div>
-          <div class="control" id="wb-color-temp-group" hidden>
-            <div class="control-label">
-              <span>Color Temp</span>
-              <span class="range-value" id="wb-color-temp-val">6300K</span>
+        <!-- Exposure & Tone -->
+        <details class="control-group" open>
+          <summary class="control-group-summary">Exposure &amp; Tone</summary>
+          <div class="control-group-body">
+            <div class="control">
+              <div class="control-label">
+                <span>Exposure (EV)</span>
+                <span class="range-value" id="exposure-val">0.0</span>
+              </div>
+              <input type="range" id="exposure" min="-9" max="9" value="0" step="1">
             </div>
-            <input type="range" id="wb-color-temp" min="0" max="30" value="24" step="1">
-          </div>
-          <div class="control" id="wb-shift-group">
-            <div class="control-label">
-              <span>WB Shift</span>
-              <span class="range-value" id="wb-shift-readout">R:0 B:0</span>
+            <div class="control">
+              <div class="control-label"><span>Dynamic Range</span></div>
+              <select id="dynamic-range"></select>
             </div>
-            <div class="shift-pad-wrap">
-              <canvas id="wb-shift-pad" class="shift-pad" tabindex="0" aria-label="White Balance Shift 2D Pad (Red/Cyan and Blue/Amber)" title="Drag or use arrow keys. Double-click to reset."></canvas>
+            <div class="control">
+              <div class="control-label"><span>D-Range Priority</span></div>
+              <select id="d-range-priority"></select>
             </div>
-            <input type="range" id="wb-shift-r" min="-9" max="9" value="0" step="1" hidden>
-            <span id="wb-shift-r-val" hidden>0</span>
-            <input type="range" id="wb-shift-b" min="-9" max="9" value="0" step="1" hidden>
-            <span id="wb-shift-b-val" hidden>0</span>
-          </div>
-        </div>
-
-        <!-- Exposure & DR -->
-        <div class="section">
-          <div class="control">
-            <div class="control-label">
-              <span>Exposure (EV)</span>
-              <span class="range-value" id="exposure-val">0.0</span>
+            <div id="drp-lock-note" class="control-inline-note" hidden>Locked while D-Range Priority is active</div>
+            <div class="control">
+              <div class="control-label">
+                <span>Highlights</span>
+                <span class="range-value" id="highlights-val">0</span>
+              </div>
+              <input type="range" id="highlights" min="-2" max="4" value="0" step="0.5">
             </div>
-            <input type="range" id="exposure" min="-9" max="9" value="0" step="1">
-          </div>
-          <div class="control">
-            <div class="control-label"><span>Dynamic Range</span></div>
-            <select id="dynamic-range"></select>
-          </div>
-          <div class="control">
-            <div class="control-label"><span>D Range Priority</span></div>
-            <select id="d-range-priority"></select>
-          </div>
-        </div>
-
-        <!-- Tone -->
-        <div class="section">
-          <div class="control">
-            <div class="control-label">
-              <span>Highlights</span>
-              <span class="range-value" id="highlights-val">0</span>
+            <div class="control">
+              <div class="control-label">
+                <span>Shadows</span>
+                <span class="range-value" id="shadows-val">0</span>
+              </div>
+              <input type="range" id="shadows" min="-2" max="4" value="0" step="0.5">
             </div>
-            <input type="range" id="highlights" min="-4" max="4" value="0" step="0.5">
           </div>
-          <div class="control">
-            <div class="control-label">
-              <span>Shadows</span>
-              <span class="range-value" id="shadows-val">0</span>
-            </div>
-            <input type="range" id="shadows" min="-4" max="4" value="0" step="0.5">
-          </div>
-        </div>
+        </details>
 
         <!-- Color & Detail -->
-        <div class="section">
-          <div class="control" id="color-group">
-            <div class="control-label">
-              <span>Color</span>
-              <span class="range-value" id="color-val">0</span>
+        <details class="control-group">
+          <summary class="control-group-summary">Color &amp; Detail</summary>
+          <div class="control-group-body">
+            <div class="control" id="color-group">
+              <div class="control-label">
+                <span>Color</span>
+                <span class="range-value" id="color-val">0</span>
+              </div>
+              <input type="range" id="color" min="-4" max="4" value="0" step="1">
             </div>
-            <input type="range" id="color" min="-4" max="4" value="0" step="1">
-          </div>
-          <div class="control" id="mono-wc-group" hidden>
-            <div class="control-label">
-              <span>Mono Tone (WC / MG)</span>
-              <span class="range-value" id="mono-shift-readout">WC:0 MG:0</span>
+            <div class="control" id="mono-wc-group" hidden>
+              <div class="control-label">
+                <span>Monochrome Tone (Warm/Cool &middot; M/G)</span>
+                <span class="range-value" id="mono-shift-readout">WC:0 MG:0</span>
+              </div>
+              <div class="shift-pad-wrap">
+                <canvas id="mono-shift-pad" class="shift-pad" tabindex="0" aria-label="Monochrome Warm/Cool and Magenta/Green 2D Pad" title="Drag or use arrow keys. Double-click to reset."></canvas>
+              </div>
+              <input type="range" id="mono-wc" min="-18" max="18" value="0" step="1" hidden>
+              <span id="mono-wc-val" hidden>0</span>
             </div>
-            <div class="shift-pad-wrap">
-              <canvas id="mono-shift-pad" class="shift-pad" tabindex="0" aria-label="Monochrome Warm/Cool and Magenta/Green 2D Pad" title="Drag or use arrow keys. Double-click to reset."></canvas>
+            <div class="control" id="mono-mg-group" hidden>
+              <input type="range" id="mono-mg" min="-18" max="18" value="0" step="1" hidden>
+              <span id="mono-mg-val" hidden>0</span>
             </div>
-            <input type="range" id="mono-wc" min="-18" max="18" value="0" step="1" hidden>
-            <span id="mono-wc-val" hidden>0</span>
-          </div>
-          <div class="control" id="mono-mg-group" hidden>
-            <input type="range" id="mono-mg" min="-18" max="18" value="0" step="1" hidden>
-            <span id="mono-mg-val" hidden>0</span>
-          </div>
-          <div class="control">
-            <div class="control-label">
-              <span>Sharpness</span>
-              <span class="range-value" id="sharpness-val">0</span>
+            <div class="control">
+              <div class="control-label">
+                <span>Sharpness</span>
+                <span class="range-value" id="sharpness-val">0</span>
+              </div>
+              <input type="range" id="sharpness" min="-4" max="4" value="0" step="1">
             </div>
-            <input type="range" id="sharpness" min="-4" max="4" value="0" step="1">
-          </div>
-          <div class="control">
-            <div class="control-label">
-              <span>High ISO NR</span>
-              <span class="range-value" id="noise-reduction-val">0</span>
+            <div class="control">
+              <div class="control-label">
+                <span>High ISO NR</span>
+                <span class="range-value" id="noise-reduction-val">0</span>
+              </div>
+              <input type="range" id="noise-reduction" min="-4" max="4" value="0" step="1">
             </div>
-            <input type="range" id="noise-reduction" min="-4" max="4" value="0" step="1">
-          </div>
-          <div class="control">
-            <div class="control-label">
-              <span>Clarity</span>
-              <span class="range-value" id="clarity-val">0</span>
+            <div class="control">
+              <div class="control-label">
+                <span>Clarity</span>
+                <span class="range-value" id="clarity-val">0</span>
+              </div>
+              <input type="range" id="clarity" min="-5" max="5" value="0" step="1">
             </div>
-            <input type="range" id="clarity" min="-5" max="5" value="0" step="1">
           </div>
-        </div>
+        </details>
 
-        <!-- Effects -->
-        <div class="section">
-          <div class="control">
-            <div class="control-label"><span>Grain Strength</span></div>
-            <select id="grain-strength"></select>
+        <!-- Effects & Optics -->
+        <details class="control-group">
+          <summary class="control-group-summary">Effects &amp; Optics</summary>
+          <div class="control-group-body">
+            <div class="control">
+              <div class="control-label"><span>Grain Strength</span></div>
+              <select id="grain-strength"></select>
+            </div>
+            <div class="control" id="grain-size-group" hidden>
+              <div class="control-label"><span>Grain Size</span></div>
+              <select id="grain-size"></select>
+            </div>
+            <div class="control">
+              <div class="control-label"><span>Color Chrome</span></div>
+              <select id="color-chrome"></select>
+            </div>
+            <div class="control">
+              <div class="control-label"><span>Color Chrome FX Blue</span></div>
+              <select id="color-chrome-fx-blue"></select>
+            </div>
+            <div class="control">
+              <div class="control-label"><span>Smooth Skin</span></div>
+              <select id="smooth-skin"></select>
+            </div>
+            <div class="control" id="lens-mod-opt-group" hidden>
+              <div class="control-label"><span>Lens Modulation Optimizer</span></div>
+              <select id="lens-mod-opt">
+                <option value="1">On</option>
+                <option value="2">Off</option>
+              </select>
+            </div>
           </div>
-          <div class="control" id="grain-size-group" hidden>
-            <div class="control-label"><span>Grain Size</span></div>
-            <select id="grain-size"></select>
-          </div>
-          <div class="control">
-            <div class="control-label"><span>Color Chrome</span></div>
-            <select id="color-chrome"></select>
-          </div>
-          <div class="control">
-            <div class="control-label"><span>CC FX Blue</span></div>
-            <select id="color-chrome-fx-blue"></select>
-          </div>
-          <div class="control">
-            <div class="control-label"><span>Smooth Skin</span></div>
-            <select id="smooth-skin"></select>
-          </div>
-          <div class="control">
-            <div class="control-label"><span>Lens Modulation Opt.</span></div>
-            <select id="lens-mod-opt">
-              <option value="1">On</option>
-              <option value="2">Off</option>
-            </select>
-          </div>
-        </div>
+        </details>
       </div>
 
-      <!-- Render controls — anchored at bottom of right sidebar -->
-      <div class="sidebar-bottom-bar">
-        <label class="toggle-row">
+      <!-- Export controls — anchored at bottom of right sidebar -->
+      <div class="sidebar-bottom-bar" id="sidebar-bottom-bar" hidden>
+        <label class="toggle-row" id="auto-render-row">
           <input type="checkbox" id="auto-render" checked>
           <span class="toggle-label">Auto-preview</span>
         </label>
         <button id="btn-render" class="action" hidden>Preview</button>
-        <button id="btn-full-render" class="action" hidden>Render &amp; Download</button>
-        <button id="output-summary-pill" class="output-summary-pill" title="Click to configure preview &amp; render output">JPEG · L 3:2 · Fine</button>
+        <div class="export-btn-row" id="export-btn-row">
+          <button id="btn-full-render" class="action" hidden>Export Photo</button>
+          <button type="button" id="btn-recipe-card" class="btn-share-card" hidden title="Export Shareable Card">Share Card</button>
+        </div>
+        <button id="output-summary-pill" class="output-summary-pill" hidden title="Configure preview and export output">JPEG &middot; L 3:2 &middot; Fine &#9662;</button>
       </div>
     </div>
   </div>
@@ -661,10 +734,19 @@
     </button>
     <button class="mobile-tab active" data-panel="presets">
       <em class="tab-icon">&#9776;</em>
-      Presets
+      Recipes
     </button>
     <button class="mobile-tab" data-panel="controls">
-      <em class="tab-icon">&#9881;</em>
+      <em class="tab-icon tab-icon-svg" aria-hidden="true">
+        <svg viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+          <line x1="2" y1="4.5" x2="16" y2="4.5"/>
+          <circle cx="6" cy="4.5" r="1.8" fill="var(--surface)"/>
+          <line x1="2" y1="9" x2="16" y2="9"/>
+          <circle cx="12" cy="9" r="1.8" fill="var(--surface)"/>
+          <line x1="2" y1="13.5" x2="16" y2="13.5"/>
+          <circle cx="7.5" cy="13.5" r="1.8" fill="var(--surface)"/>
+        </svg>
+      </em>
       Controls
     </button>
   </nav>
