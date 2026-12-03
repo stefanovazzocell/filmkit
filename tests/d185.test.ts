@@ -23,6 +23,9 @@ import {
   GrainEffect,
   ImageQuality,
   ImageSize,
+  LensModOpt,
+  SLOT_DRP_AUTO,
+  SLOT_DR_AUTO,
   SmoothSkin,
   WBMode,
   WBShootCond,
@@ -144,7 +147,7 @@ describe('d185 capture-DR guard & D-Range Priority clamping', () => {
     assert.equal(readD185Param(patched, D185Idx.WideDRange), DRangePriority.Off)
     assert.equal(readD185Param(patched, D185Idx.DynamicRange), 100)
     assert.equal(readD185Param(patched, D185Idx.HighlightTone), 20)
-    assert.equal(readD185Param(patched, D185Idx.ShadowTone), -30)
+    assert.equal(readD185Param(patched, D185Idx.ShadowTone), -20) // clamped to -2.0 min
   })
 
   it('caps DR400 → DR200 and DR-P Strong → Weak on DR200 RAFs and zeroes tones when Weak is active', () => {
@@ -175,6 +178,22 @@ describe('d185 capture-DR guard & D-Range Priority clamping', () => {
     assert.equal(readD185Param(patched, D185Idx.WideDRange), DRangePriority.Strong)
     assert.equal(readD185Param(patched, D185Idx.HighlightTone), 0)
     assert.equal(readD185Param(patched, D185Idx.ShadowTone), 0)
+  })
+
+  it('round-trips HDR DR800 (DynRange.DR800 = 4) in d185 and clamps to DR400 in C1-C7 slots', () => {
+    const hdrBase = makeBaseProfile('FA179502', 800, 0)
+    assert.equal(getCapturedMaxDR(hdrBase), 800)
+
+    const uiVals = cameraProfileToUIValues(hdrBase)
+    assert.equal(uiVals.dynamicRange, 4)
+
+    const patchedHdr = patchProfile(hdrBase, { dynamicRange: 4, wideDRange: DRangePriority.Off })
+    assert.equal(readD185Param(patchedHdr, D185Idx.DynamicRange), 800)
+
+    // Non-HDR DR400 RAF clamps DR800 request down to 400
+    const dr400Base = makeBaseProfile('FA179502', 400, 0)
+    const patchedDr400 = patchProfile(dr400Base, { dynamicRange: 4, wideDRange: DRangePriority.Off })
+    assert.equal(readD185Param(patchedDr400, D185Idx.DynamicRange), 400)
   })
 })
 
@@ -231,18 +250,18 @@ describe('d185 WBShootCond, Kelvin snapping, and exact 1/3-stop EV codes', () =>
 })
 
 describe('d185 X-Processor 5 vs pre-XP5 tone & mono clamping and output params', () => {
-  it('allows -4..+4 tones and ±18 monoWC/MG on X-Processor 5 cameras', () => {
+  it('clamps tones to -2..+4 (half-steps) and allows ±18 monoWC/MG on X-Processor 5 cameras', () => {
     const xp5 = makeBaseProfile('FA179502', 100, 0)
     const patched = patchProfile(xp5, {
       filmSimulation: FilmSim.Acros,
       highlightTone: -4,
-      shadowTone: -3.5,
+      shadowTone: -1.5,
       monoWC: 18,
       monoMG: -18,
       color: 4, // ignored for monochrome sims
     })
-    assert.equal(readD185Param(patched, D185Idx.HighlightTone), -40)
-    assert.equal(readD185Param(patched, D185Idx.ShadowTone), -35)
+    assert.equal(readD185Param(patched, D185Idx.HighlightTone), -20)
+    assert.equal(readD185Param(patched, D185Idx.ShadowTone), -15)
     assert.equal(readD185Param(patched, D185Idx.BlackImageTone), 180)
     assert.equal(readD185Param(patched, D185Idx.MonochromaticRG), -180)
     assert.equal(readD185Param(patched, D185Idx.Color), 0) // untouched
@@ -320,7 +339,7 @@ describe('cameraProfileToUIValues & detectImageContainer', () => {
       wbColorTemp: 5900,
       wbShiftR: 2,
       wbShiftB: -4,
-      highlightTone: -3.5,
+      highlightTone: -1.5,
       shadowTone: 1.5,
       color: 2,
       sharpness: -1,
@@ -340,7 +359,7 @@ describe('cameraProfileToUIValues & detectImageContainer', () => {
     assert.equal(ui.wbColorTemp, 5900)
     assert.equal(ui.wbShiftR, 2)
     assert.equal(ui.wbShiftB, -4)
-    assert.equal(ui.highlightTone, -3.5)
+    assert.equal(ui.highlightTone, -1.5)
     assert.equal(ui.shadowTone, 1.5)
     assert.equal(ui.color, 2)
     assert.equal(ui.sharpness, -1)
@@ -374,7 +393,7 @@ describe('cameraProfileToUIValues & detectImageContainer', () => {
     assert.ok(wbIdx >= 0)
     assert.equal(ctProps[wbIdx + 1]?.id, 0xD19C)
     const ctVal = new DataView(ctProps[wbIdx + 1]!.bytes.buffer).getUint16(0, true)
-    assert.equal(ctVal, 6300) // snapped
+    assert.equal(ctVal, 6500) // arbitrary 2500K–10000K preserved in 0xD19C
 
     const autoProps = translateUIToPresetProps({
       ...PRESET_DEFAULTS,
@@ -385,8 +404,8 @@ describe('cameraProfileToUIValues & detectImageContainer', () => {
     })
     assert.equal(autoProps.some(p => p.id === 0xD19C), false)
     assert.equal(autoProps.some(p => p.id === 0xD19F), false) // no Color on mono
-    assert.equal(autoProps.some(p => p.id === 0xD193), true)  // non-zero monoWC included
-    assert.equal(autoProps.some(p => p.id === 0xD194), false) // zero monoMG omitted
+    assert.equal(autoProps.some(p => p.id === 0xD193), true)  // monoWC included
+    assert.equal(autoProps.some(p => p.id === 0xD194), true)  // monoMG=0 included (valid on X-T5 4.32)
 
     // Round-trip NR encoding through translatePresetToUI
     const decoded = translatePresetToUI([
@@ -448,5 +467,105 @@ describe('cameraProfileToUIValues & detectImageContainer', () => {
     assert.equal(weakIds.includes(0xD190), false)
     assert.equal(weakIds.includes(0xD19D), false)
     assert.equal(weakIds.includes(0xD19E), false)
+  })
+
+  it('handles X-T5 4.32 hardware-verified slot encodings: DR Auto (0xFFFF), DR-P Auto (0x8000), Grain 6/7, arbitrary Kelvin, ±9 WB shift, ±18 mono incl. 0, and -2..+4 tones', () => {
+    const readU16 = (props: ReturnType<typeof translateUIToPresetProps>, id: number) => {
+      const p = props.find(x => x.id === id)
+      assert.ok(p, `expected prop 0x${id.toString(16)}`)
+      return new DataView(p.bytes.buffer, p.bytes.byteOffset, 2).getUint16(0, true)
+    }
+    const readI16 = (props: ReturnType<typeof translateUIToPresetProps>, id: number) => {
+      const p = props.find(x => x.id === id)
+      assert.ok(p, `expected prop 0x${id.toString(16)}`)
+      return new DataView(p.bytes.buffer, p.bytes.byteOffset, 2).getInt16(0, true)
+    }
+
+    // 1. Decode DR Auto (0xFFFF as int16 -1), DR-P Auto (0x8000 as int16 -32768), Grain 6/7, and 3500K
+    const decodedOffSmall = translatePresetToUI([
+      { id: 0xD190, name: 'DR', bytes: new Uint8Array([0xFF, 0xFF]), value: -1 },
+      { id: 0xD191, name: 'DRP', bytes: new Uint8Array([0x00, 0x80]), value: -32768 },
+      { id: 0xD195, name: 'Grain', bytes: new Uint8Array([0x06, 0x00]), value: 6 },
+      { id: 0xD19C, name: 'CT', bytes: new Uint8Array([0xAC, 0x0D]), value: 3500 },
+      { id: 0xD19D, name: 'HT', bytes: new Uint8Array([0xD8, 0xFF]), value: -40 },
+    ])
+    assert.equal(decodedOffSmall.dynamicRange, 0)
+    assert.equal(decodedOffSmall.dRangePriority, DRangePriority.Auto)
+    assert.equal(decodedOffSmall.grainEffect, GrainEffect.Off)
+    assert.equal(decodedOffSmall.wbColorTemp, 3500)
+    assert.equal(decodedOffSmall.highlightTone, -2)
+
+    const decodedOffLarge = translatePresetToUI([
+      { id: 0xD195, name: 'Grain', bytes: new Uint8Array([0x07, 0x00]), value: 7 },
+    ])
+    assert.equal(decodedOffLarge.grainEffect, GrainEffect.Off)
+
+    // 2. Encode DR Auto (0xFFFF), 3500K, clamped ±9 WB shifts, clamped -2..+4 tones, Grain Off -> 1
+    const drAutoProps = translateUIToPresetProps({
+      ...PRESET_DEFAULTS,
+      filmSimulation: FilmSim.ClassicChrome,
+      dynamicRange: 0,
+      dRangePriority: DRangePriority.Off,
+      grainEffect: GrainEffect.Off,
+      whiteBalance: WBMode.ColorTemp,
+      wbColorTemp: 3500,
+      wbShiftR: 12,
+      wbShiftB: -15,
+      highlightTone: -4,
+      shadowTone: 4.5,
+    })
+    assert.equal(readU16(drAutoProps, 0xD191), 0)
+    assert.equal(readU16(drAutoProps, 0xD190), SLOT_DR_AUTO)
+    assert.equal(readU16(drAutoProps, 0xD195), 1)
+    assert.equal(readU16(drAutoProps, 0xD19C), 3500)
+    assert.equal(readI16(drAutoProps, 0xD19A), 9)
+    assert.equal(readI16(drAutoProps, 0xD19B), -9)
+    assert.equal(readI16(drAutoProps, 0xD19D), -20)
+    assert.equal(readI16(drAutoProps, 0xD19E), 40)
+
+    // Enforce WB order: D199 -> D19C -> D19A -> D19B
+    const ids = drAutoProps.map(p => p.id)
+    assert.ok(ids.indexOf(0xD199) < ids.indexOf(0xD19C))
+    assert.ok(ids.indexOf(0xD19C) < ids.indexOf(0xD19A))
+    assert.ok(ids.indexOf(0xD19A) < ids.indexOf(0xD19B))
+
+    // 3. Encode DR-P Auto (0x8000): skips D190, D19D, D19E
+    const drpAutoProps = translateUIToPresetProps({
+      ...PRESET_DEFAULTS,
+      dRangePriority: DRangePriority.Auto,
+      dynamicRange: 2,
+      highlightTone: 1,
+      shadowTone: -1,
+    })
+    assert.equal(readU16(drpAutoProps, 0xD191), SLOT_DRP_AUTO)
+    assert.equal(drpAutoProps.some(p => p.id === 0xD190), false)
+    assert.equal(drpAutoProps.some(p => p.id === 0xD19D), false)
+    assert.equal(drpAutoProps.some(p => p.id === 0xD19E), false)
+
+    // 4. Encode Mono ±18 including 0, clamping ±25 -> ±180, and skipping D19F
+    const monoProps = translateUIToPresetProps({
+      ...PRESET_DEFAULTS,
+      filmSimulation: FilmSim.AcrosR,
+      monoWC: 25,
+      monoMG: 0,
+      color: 3,
+    })
+    assert.equal(readI16(monoProps, 0xD193), 180)
+    assert.equal(readI16(monoProps, 0xD194), 0)
+    assert.equal(monoProps.some(p => p.id === 0xD19F), false)
+
+    // 5. Slot metadata enum sanity (0xD1A3 LMO, 0xD1A4 ColorSpace)
+    assert.equal(LensModOpt.On, 1)
+    assert.equal(LensModOpt.Off, 2)
+    assert.equal(ColorSpace.sRGB, 1)
+    assert.equal(ColorSpace.AdobeRGB, 2)
+
+    // 6. d185 guards: ignore 0xFFFF sentinel in getCapturedMaxDR and treat slot-only DR-P Auto as Off
+    const drAutoProfile = makeBaseProfile('FA179502', SLOT_DR_AUTO, 0)
+    assert.equal(getCapturedMaxDR(drAutoProfile), 100)
+    const dr400 = makeBaseProfile('FA179502', 400, 0)
+    const patchedAuto = patchProfile(dr400, { wideDRange: DRangePriority.Auto, highlightTone: 1.5 })
+    assert.equal(readD185Param(patchedAuto, D185Idx.WideDRange), DRangePriority.Off)
+    assert.equal(readD185Param(patchedAuto, D185Idx.HighlightTone), 15)
   })
 })

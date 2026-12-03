@@ -115,23 +115,30 @@ export function parseJpegExif(bytes: Uint8Array): ExifSummary | null {
   }
 }
 
-export function formatExifSummary(exif: ExifSummary | null): string {
-  if (!exif) return ''
+export function formatExifSummary(
+  exif: ExifSummary | null,
+  opts?: { maxDR?: number | null },
+): string {
   const parts: string[] = []
-  if (exif.model) parts.push(exif.model)
-  if (exif.lens) parts.push(exif.lens)
-  if (exif.focalLength !== undefined) parts.push(`${Math.round(exif.focalLength)}mm`)
-  if (exif.fNumber !== undefined) {
-    const f = exif.fNumber >= 10 ? exif.fNumber.toFixed(0) : exif.fNumber.toFixed(1).replace(/\.0$/, '')
-    parts.push(`f/${f}`)
+  if (exif) {
+    if (exif.model) parts.push(exif.model)
+    if (exif.lens) parts.push(exif.lens)
+    if (exif.focalLength !== undefined) parts.push(`${Math.round(exif.focalLength)}mm`)
+    if (exif.fNumber !== undefined) {
+      const f = exif.fNumber >= 10 ? exif.fNumber.toFixed(0) : exif.fNumber.toFixed(1).replace(/\.0$/, '')
+      parts.push(`f/${f}`)
+    }
+    if (exif.exposureTime !== undefined && exif.exposureTime > 0) {
+      parts.push(
+        exif.exposureTime >= 1
+          ? `${exif.exposureTime.toFixed(1).replace(/\.0$/, '')}s`
+          : `1/${Math.round(1 / exif.exposureTime)}s`,
+      )
+    }
+    if (exif.iso !== undefined && exif.iso > 0) parts.push(`ISO ${exif.iso}`)
   }
-  if (exif.exposureTime !== undefined && exif.exposureTime > 0) {
-    parts.push(
-      exif.exposureTime >= 1
-        ? `${exif.exposureTime.toFixed(1).replace(/\.0$/, '')}s`
-        : `1/${Math.round(1 / exif.exposureTime)}s`,
-    )
+  if (opts?.maxDR !== undefined && opts.maxDR !== null && opts.maxDR >= 800) {
+    parts.push('HDR (DR800+)')
   }
-  if (exif.iso !== undefined && exif.iso > 0) parts.push(`ISO ${exif.iso}`)
   return parts.join(' · ')
 }

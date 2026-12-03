@@ -6,10 +6,10 @@ import { DRangePriority, FilmSim, GrainEffect, WBMode } from '../src/profile/enu
 import { PRESET_DEFAULTS, type PresetUIValues } from '../src/profile/preset-translate.ts'
 
 describe('preset-url encoding/decoding', () => {
-  it('round-trips every -4..+4 half-step Highlight and Shadow tone value', () => {
-    for (let step = -8; step <= 8; step++) {
+  it('round-trips every -2..+4 half-step Highlight and Shadow tone value and clamps out-of-range', () => {
+    for (let step = -4; step <= 8; step++) {
       const tone = step / 2
-      const shadow = tone === 0 ? 0 : -tone
+      const shadow = Math.max(-2, Math.min(4, tone === 0 ? 0 : -tone))
       const encoded = encodePresetUrl(`Tone ${tone}`, {
         ...PRESET_DEFAULTS,
         highlightTone: tone,
@@ -20,6 +20,11 @@ describe('preset-url encoding/decoding', () => {
       assert.equal(decoded.values.highlightTone, tone)
       assert.equal(decoded.values.shadowTone, shadow)
     }
+    // Out-of-range -4 clamps safely to -2
+    const clamped = decodePresetUrl(encodePresetUrl('Clamp', { ...PRESET_DEFAULTS, highlightTone: -4, shadowTone: -3.5 }))
+    assert.ok(clamped)
+    assert.equal(clamped.values.highlightTone, -2)
+    assert.equal(clamped.values.shadowTone, -2)
   })
 
   it('preserves v1 backward compatibility for legacy unsigned 0..12 tone bytes (-2..+4)', () => {
@@ -61,7 +66,7 @@ describe('preset-url encoding/decoding', () => {
     assert.equal(decoded.values.filmSimulation, FilmSim.ClassicChrome)
     assert.equal(decoded.values.dynamicRange, 2)
     assert.equal(decoded.values.grainEffect, GrainEffect.WeakLarge)
-    assert.equal(decoded.values.wbColorTemp, 6300)
+    assert.equal(decoded.values.wbColorTemp, 6500)
     assert.equal(decoded.values.highlightTone, -2)
     assert.equal(decoded.values.shadowTone, 4)
     assert.equal(decoded.values.exposure, 0.333)
@@ -82,8 +87,8 @@ describe('preset-url encoding/decoding', () => {
       wbShiftR: -9,
       wbShiftB: 9,
       wbColorTemp: 5600,
-      highlightTone: -4,
-      shadowTone: -2.5,
+      highlightTone: -2,
+      shadowTone: -1.5,
       color: -4,
       sharpness: 4,
       noiseReduction: -4,

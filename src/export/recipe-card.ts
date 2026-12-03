@@ -81,7 +81,7 @@ export function buildRecipeCardLines(opts: RecipeCardOptions): RecipeCardLines {
   if (opts.showSettings) {
     const parts: string[] = []
     const dr = DynRangeLabels[values.dynamicRange]
-    if (dr) parts.push(dr)
+    if (values.dynamicRange && dr) parts.push(dr)
     const wb = values.whiteBalance === WBMode.ColorTemp
       ? `${values.wbColorTemp}K`
       : (WBModeLabels[values.whiteBalance] ?? 'Auto')

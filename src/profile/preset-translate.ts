@@ -1,5 +1,5 @@
 /**
- * Translates camera preset properties (D18E-D1A5) into UI-compatible values.
+ * Translates camera preset properties (D18E-D1A4, 23 slot properties) into UI-compatible values.
  *
  * Preset encoding differs from d185 profile / UI encoding:
  *   Effects:  preset 1/2/3 → UI 0/1/2
@@ -18,12 +18,15 @@ import {
   NO_COLOR_SIMS,
   NR_DECODE,
   NR_ENCODE,
-  UI_DR_TO_PRESET,
   UI_GRAIN_TO_PRESET,
   WBMode,
   WBModeLabels,
   WBShootCond,
-  nearestKelvinPreset,
+  clampKelvin,
+  decodeSlotDRP,
+  encodeSlotDR,
+  encodeSlotDRP,
+  encodeTone,
   snapExposureBias,
 } from './enums.ts'
 export { NR_ENCODE, UI_DR_TO_PRESET, UI_GRAIN_TO_PRESET } from './enums.ts'
@@ -48,8 +51,8 @@ export interface PresetUIValues {
   clarity: number
   exposure: number
   dRangePriority: number
-  monoWC: number   // Monochromatic Warm/Cool (-9 to +9), only for B&W film sims
-  monoMG: number   // Monochromatic Magenta/Green (-9 to +9), only for B&W film sims
+  monoWC: number   // Monochromatic Warm/Cool (-18 to +18 on XP5), only for tunable B&W film sims
+  monoMG: number   // Monochromatic Magenta/Green (-18 to +18 on XP5), only for tunable B&W film sims
 }
 
 /**
@@ -93,15 +96,15 @@ export function sanitizePresetName(raw: unknown, fallback = 'Untitled'): string 
 }
 
 const NUMERIC_RANGES: Array<[keyof PresetUIValues, number, number, 'trunc' | 'round' | 'half']> = [
-  ['dynamicRange',      0,   3,  'trunc'],
+  ['dynamicRange',      0,   4,  'trunc'],
   ['smoothSkin',        0,   2,  'trunc'],
   ['colorChrome',       0,   2,  'trunc'],
   ['colorChromeFxBlue', 0,   2,  'trunc'],
-  ['dRangePriority',    0,   3,  'trunc'],
+  ['dRangePriority',    0,   4,  'trunc'],
   ['wbShiftR',         -9,   9,  'round'],
   ['wbShiftB',         -9,   9,  'round'],
-  ['highlightTone',    -4,   4,  'half'],
-  ['shadowTone',       -4,   4,  'half'],
+  ['highlightTone',    -2,   4,  'half'],
+  ['shadowTone',       -2,   4,  'half'],
   ['color',            -4,   4,  'round'],
   ['sharpness',        -4,   4,  'round'],
   ['noiseReduction',   -4,   4,  'round'],
@@ -145,7 +148,7 @@ export function sanitizePresetValues(raw: Record<string, unknown> | Partial<Pres
     if (t in UI_GRAIN_TO_PRESET) v.grainEffect = t
   }
   const ct = num('wbColorTemp')
-  if (ct !== null && ct > 0) v.wbColorTemp = nearestKelvinPreset(ct)
+  if (ct !== null && ct > 0) v.wbColorTemp = clampKelvin(ct)
   const exp = num('exposure')
   if (exp !== null) v.exposure = snapExposureBias(Math.round(clamp(exp, -3, 3) * 1000)) / 1000
 
@@ -179,13 +182,13 @@ export function translatePresetToUI(settings: RawProp[]): PresetUIValues {
   if (filmSim !== null) v.filmSimulation = filmSim
 
   const dr = prop(settings, 0xD190)
-  if (dr !== null) v.dynamicRange = DR_MAP[dr] ?? 0
+  if (dr !== null) v.dynamicRange = DR_MAP[dr & 0xFFFF] ?? 0
 
   const drp = prop(settings, 0xD191)
-  if (drp !== null && drp >= 0 && drp <= 2) v.dRangePriority = drp
+  if (drp !== null) v.dRangePriority = decodeSlotDRP(drp)
 
   const grain = prop(settings, 0xD195)
-  if (grain !== null) v.grainEffect = GRAIN_MAP[grain] ?? 0
+  if (grain !== null) v.grainEffect = GRAIN_MAP[grain & 0xFFFF] ?? 0
 
   // Effects: preset 1=Off,2=Weak,3=Strong → UI 0/1/2
   const skin = prop(settings, 0xD198)
@@ -217,14 +220,14 @@ export function translatePresetToUI(settings: RawProp[]): PresetUIValues {
   if (wbB !== null) v.wbShiftB = wbB
 
   const ct = prop(settings, 0xD19C)
-  if (ct !== null && ct > 0) v.wbColorTemp = nearestKelvinPreset(ct)
+  if (ct !== null && ct > 0) v.wbColorTemp = clampKelvin(ct)
 
-  // ×10 tone params → integer (0x8000 sentinel = use default)
+  // ×10 tone params → half-step/integer (0x8000 sentinel = use default; Highlight/Shadow valid -2.0..+4.0)
   const ht = prop(settings, 0xD19D)
-  if (ht !== null) v.highlightTone = decodeTone(ht)
+  if (ht !== null) v.highlightTone = clamp(decodeTone(ht), -2, 4)
 
   const st = prop(settings, 0xD19E)
-  if (st !== null) v.shadowTone = decodeTone(st)
+  if (st !== null) v.shadowTone = clamp(decodeTone(st), -2, 4)
 
   const col = prop(settings, 0xD19F)
   if (col !== null) v.color = decodeTone(col)
@@ -286,17 +289,17 @@ export function cameraProfileToUIValues(profileData: Uint8Array): PresetUIValues
 
   return {
     filmSimulation:    filmSim,
-    dynamicRange:      DR_MAP[drRaw] ?? 0,
-    grainEffect:       GRAIN_MAP[p(D185Idx.GrainEffect)] ?? 0,
+    dynamicRange:      DR_MAP[drRaw & 0xFFFF] ?? 0,
+    grainEffect:       GRAIN_MAP[p(D185Idx.GrainEffect) & 0xFFFF] ?? 0,
     smoothSkin:        Math.max(0, skin - 1),
     colorChrome:       Math.max(0, cc - 1),
     colorChromeFxBlue: Math.max(0, ccBlue - 1),
     whiteBalance:      wbMode,
-    wbShiftR:          p(D185Idx.WBShiftR),
-    wbShiftB:          p(D185Idx.WBShiftB),
-    wbColorTemp:       wbTempRaw > 0 ? nearestKelvinPreset(wbTempRaw) : 6300,
-    highlightTone:     decodeTone(p(D185Idx.HighlightTone)),
-    shadowTone:        decodeTone(p(D185Idx.ShadowTone)),
+    wbShiftR:          clamp(p(D185Idx.WBShiftR), -9, 9),
+    wbShiftB:          clamp(p(D185Idx.WBShiftB), -9, 9),
+    wbColorTemp:       wbTempRaw > 0 ? clampKelvin(wbTempRaw) : 6300,
+    highlightTone:     clamp(decodeTone(p(D185Idx.HighlightTone)), -2, 4),
+    shadowTone:        clamp(decodeTone(p(D185Idx.ShadowTone)), -2, 4),
     color:             decodeTone(p(D185Idx.Color)),
     sharpness:         decodeTone(p(D185Idx.Sharpness)),
     noiseReduction:    decodeNR(p(D185Idx.NoiseReduction)),
@@ -312,15 +315,9 @@ export function cameraProfileToUIValues(profileData: Uint8Array): PresetUIValues
 // Reverse translation: UI values → camera preset properties (for writing)
 // ==========================================================================
 
-/** Observed defaults for unknown/uneditable properties (from camera scans). */
+/** Observed fallback default for unencoded slot properties. */
 const UNKNOWN_DEFAULTS: Record<number, number> = {
-  0xD18E: 7,      // ImageSize (L 3:2)
-  0xD18F: 4,      // ImageQuality
-  0xD191: 0,      // Unknown
-  0xD1A1: 0x4000, // HighIsoNR — Fuji-specific encoding (from Wireshark capture)
-  0xD1A3: 1,      // LongExpNR = On
-  0xD1A4: 1,      // ColorSpace = sRGB
-  0xD1A5: 7,      // Unknown
+  0xD1A1: 0x4000, // HighIsoNR = -2 (Fuji proprietary encoding)
 }
 
 /**
@@ -350,30 +347,30 @@ export function translateUIToPresetProps(
   const props: RawProp[] = []
   const isNoColor = NO_COLOR_SIMS.has(values.filmSimulation)
   const isMonoTone = MONOCHROME_TONE_SIMS.has(values.filmSimulation)
-  // Slot D191 supports 0=Off, 1=Weak, 2=Strong (clamp HDR800+ Plus=3 down to Strong=2)
-  const drp = Math.max(0, Math.min(2, Math.trunc(values.dRangePriority || 0)))
+  // Slot D191 supports 0=Off, 1=Weak, 2=Strong, 0x8000=Auto (clamps HDR800+ Plus=3 → Strong=2)
+  const drpWire = encodeSlotDRP(values.dRangePriority)
 
   // D192: FilmSimulation first (gates color/mono properties)
   props.push(makeRaw(0xD192, packU16(values.filmSimulation || 1)))
 
   // D191: D-Range Priority BEFORE D190/D19D/D19E (non-zero locks DR and tones on camera)
-  props.push(makeRaw(0xD191, packU16(drp)))
+  props.push(makeRaw(0xD191, packU16(drpWire)))
 
-  // D190: DynamicRange% — only writable while D-Range Priority is Off
-  if (drp === 0) {
-    props.push(makeRaw(0xD190, packU16(UI_DR_TO_PRESET[values.dynamicRange] ?? 100)))
+  // D190: DynamicRange% (100/200/400 or 0xFFFF=Auto) — only writable while D-Range Priority is Off
+  if (drpWire === 0) {
+    props.push(makeRaw(0xD190, packU16(encodeSlotDR(values.dynamicRange))))
   }
 
-  // D193-D194: Monochromatic WC/MG — ×10 encoding
-  // Only valid for tunable monochrome film sims (excludes Sepia); camera rejects writing 0
-  if (isMonoTone && values.monoWC !== 0) {
-    props.push(makeRaw(0xD193, packI16(Math.round(values.monoWC * 10))))
-  }
-  if (isMonoTone && values.monoMG !== 0) {
-    props.push(makeRaw(0xD194, packI16(Math.round(values.monoMG * 10))))
+  // D193-D194: Monochromatic WC/MG — ×10 encoding (-180..+180 incl. 0)
+  // Only valid for tunable monochrome film sims (Acros/Monochrome; excludes Color and Sepia)
+  if (isMonoTone) {
+    const wc = Math.round(clamp(values.monoWC, -18, 18)) * 10
+    const mg = Math.round(clamp(values.monoMG, -18, 18)) * 10
+    props.push(makeRaw(0xD193, packI16(wc)))
+    props.push(makeRaw(0xD194, packI16(mg)))
   }
 
-  // D195: GrainEffect (flat enum)
+  // D195: GrainEffect (flat enum 1..5; never write 0, 6, or 7)
   props.push(makeRaw(0xD195, packU16(UI_GRAIN_TO_PRESET[values.grainEffect] ?? 1)))
 
   // D196: ColorChrome (1-indexed)
@@ -388,28 +385,28 @@ export function translateUIToPresetProps(
   // D199: WhiteBalance
   props.push(makeRaw(0xD199, packU16(values.whiteBalance)))
 
-  // D19C: WB Color Temp (K) — must be written RIGHT AFTER D199 (WB mode).
-  // Only include when WB mode is ColorTemp; camera rejects otherwise.
+  // D19C: WB Color Temp (K) — must be written RIGHT AFTER D199 and BEFORE D19A/D19B
+  // (writing D19C resets D19A/D19B to 0/0). Accepts arbitrary Kelvin in 2500–10000K.
   if (values.whiteBalance === WBMode.ColorTemp && values.wbColorTemp > 0) {
-    props.push(makeRaw(0xD19C, packU16(nearestKelvinPreset(values.wbColorTemp))))
+    props.push(makeRaw(0xD19C, packU16(clampKelvin(values.wbColorTemp))))
   }
 
-  // D19A-D19B: WB Shift R/B (after D19C per official app order)
-  props.push(makeRaw(0xD19A, packI16(values.wbShiftR)))
-  props.push(makeRaw(0xD19B, packI16(values.wbShiftB)))
+  // D19A-D19B: WB Shift R/B (after D19C; strictly ±9)
+  props.push(makeRaw(0xD19A, packI16(clamp(Math.round(values.wbShiftR), -9, 9))))
+  props.push(makeRaw(0xD19B, packI16(clamp(Math.round(values.wbShiftB), -9, 9))))
 
-  // D19D-D19E: Highlight/Shadow tones (×10) — only writable while D-Range Priority is Off
-  if (drp === 0) {
-    props.push(makeRaw(0xD19D, packI16(Math.round(values.highlightTone * 10))))
-    props.push(makeRaw(0xD19E, packI16(Math.round(values.shadowTone * 10))))
+  // D19D-D19E: Highlight/Shadow tones (×10, -2.0..+4.0 in 0.5 steps) — only writable while D-Range Priority is Off
+  if (drpWire === 0) {
+    props.push(makeRaw(0xD19D, packI16(encodeTone(values.highlightTone, true))))
+    props.push(makeRaw(0xD19E, packI16(encodeTone(values.shadowTone, true))))
   }
 
   // D19F: Color×10 — only include for color film sims (excludes Monochrome/Acros/Sepia)
   if (!isNoColor) {
-    props.push(makeRaw(0xD19F, packI16(Math.round(values.color * 10))))
+    props.push(makeRaw(0xD19F, packI16(Math.round(clamp(values.color, -4, 4) * 10))))
   }
 
-  props.push(makeRaw(0xD1A0, packI16(Math.round(values.sharpness * 10))))
+  props.push(makeRaw(0xD1A0, packI16(Math.round(clamp(values.sharpness, -4, 4) * 10))))
 
   // D1A1: HighIsoNR — Fuji proprietary encoding (NOT ×10, NOT linear).
   {
@@ -422,7 +419,7 @@ export function translateUIToPresetProps(
   }
 
   // D1A2: Clarity (×10)
-  props.push(makeRaw(0xD1A2, packI16(Math.round(values.clarity * 10))))
+  props.push(makeRaw(0xD1A2, packI16(Math.round(clamp(values.clarity, -5, 5) * 10))))
 
   return props
 }

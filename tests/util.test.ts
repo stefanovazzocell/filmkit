@@ -132,6 +132,18 @@ describe('JPEG EXIF parser & formatter (util/exif.ts)', () => {
       formatExifSummary({ fNumber: 2.0, exposureTime: 1 }),
       'f/2 · 1s',
     )
+    assert.equal(
+      formatExifSummary({ model: 'X-T5', iso: 125 }, { maxDR: 800 }),
+      'X-T5 · ISO 125 · HDR (DR800+)',
+    )
+    assert.equal(
+      formatExifSummary({ model: 'X-T5', iso: 500 }, { maxDR: 400 }),
+      'X-T5 · ISO 500',
+    )
+    assert.equal(
+      formatExifSummary(null, { maxDR: 800 }),
+      'HDR (DR800+)',
+    )
   })
 
   it('rejects non-JPEG data, JPEGs without APP1, and truncated headers; tolerates 0xFF padding', () => {

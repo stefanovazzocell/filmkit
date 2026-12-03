@@ -34,7 +34,7 @@
  */
 
 import { sanitizePresetName, sanitizePresetValues, type PresetUIValues } from './profile/preset-translate.ts'
-import { nearestKelvinPreset, snapExposureBias } from './profile/enums.ts'
+import { clampKelvin, snapExposureBias } from './profile/enums.ts'
 
 const V1_SIZE = 24
 
@@ -79,8 +79,8 @@ function encodeV1(values: Readonly<PresetUIValues>): Uint8Array {
   b[10] = (values.wbShiftB + 128) & 0xFF
   b[11] = (values.wbColorTemp >> 8) & 0xFF
   b[12] = values.wbColorTemp & 0xFF
-  b[13] = Math.round(values.highlightTone * 2 + 4) & 0xFF
-  b[14] = Math.round(values.shadowTone * 2 + 4) & 0xFF
+  b[13] = Math.round(Math.max(-2, Math.min(4, values.highlightTone)) * 2 + 4) & 0xFF
+  b[14] = Math.round(Math.max(-2, Math.min(4, values.shadowTone)) * 2 + 4) & 0xFF
   b[15] = (values.color + 128) & 0xFF
   b[16] = (values.sharpness + 128) & 0xFF
   b[17] = (values.noiseReduction + 128) & 0xFF
@@ -106,7 +106,7 @@ function decodeV1(b: Uint8Array): PresetUIValues {
     whiteBalance: (b[7] << 8) | b[8],
     wbShiftR: b[9] - 128,
     wbShiftB: b[10] - 128,
-    wbColorTemp: nearestKelvinPreset((b[11] << 8) | b[12]),
+    wbColorTemp: clampKelvin((b[11] << 8) | b[12]),
     highlightTone: (s8(b[13]) - 4) / 2,
     shadowTone: (s8(b[14]) - 4) / 2,
     color: b[15] - 128,

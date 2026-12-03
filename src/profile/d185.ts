@@ -23,6 +23,7 @@ import {
   UI_GRAIN_TO_PRESET,
   WBMode,
   WBShootCond,
+  encodeTone,
   nearestKelvinPreset,
   snapExposureBias,
 } from './enums.ts'
@@ -38,8 +39,8 @@ export const D185_STANDARD_SIZE = D185_PARAMS_OFFSET + D185_NUM_PARAMS * 4
 export interface ConversionParams {
   filmSimulation?: number
   exposureBias?: number    // in millistops (e.g., 1000 = +1.0 EV)
-  highlightTone?: number   // -4 to +4
-  shadowTone?: number      // -4 to +4
+  highlightTone?: number   // -2 to +4 (half-steps on X-Processor 5)
+  shadowTone?: number      // -2 to +4 (half-steps on X-Processor 5)
   color?: number           // -4 to +4
   sharpness?: number       // -4 to +4
   noiseReduction?: number  // -4 to +4
@@ -146,10 +147,11 @@ export function readD185Param(profile: Uint8Array, idx: number): number {
 export function getCapturedMaxDR(baseProfile: Uint8Array): number {
   const baseDR = readD185Param(baseProfile, D185Idx.DynamicRange)
   const baseWideDR = readD185Param(baseProfile, D185Idx.WideDRange)
+  const validBaseDR = (baseDR === 100 || baseDR === 200 || baseDR === 400 || baseDR === 800) ? baseDR : 100
   const wideDRImplied = baseWideDR === DRangePriority.Plus ? 800
     : baseWideDR === DRangePriority.Strong ? 400
     : baseWideDR === DRangePriority.Weak ? 200 : 100
-  return Math.max(baseDR || 100, wideDRImplied)
+  return Math.max(validBaseDR, wideDRImplied)
 }
 
 /**
@@ -187,9 +189,10 @@ export function patchProfile(
   const maxWideDR = maxDR >= 800 ? DRangePriority.Plus
     : maxDR >= 400 ? DRangePriority.Strong
     : maxDR >= 200 ? DRangePriority.Weak : DRangePriority.Off
-  const effectiveWideDR = changes.wideDRange === undefined
-    ? Math.max(0, Math.min(baseWideDR, maxWideDR))
-    : Math.max(0, Math.min(changes.wideDRange, maxWideDR))
+  const requestedWideDR = changes.wideDRange === DRangePriority.Auto ? DRangePriority.Off : changes.wideDRange
+  const effectiveWideDR = requestedWideDR === undefined
+    ? Math.max(0, Math.min(baseWideDR === DRangePriority.Auto ? DRangePriority.Off : baseWideDR, maxWideDR))
+    : Math.max(0, Math.min(requestedWideDR, maxWideDR))
   const hasWideDR = effectiveWideDR !== DRangePriority.Off
 
   if (changes.fileType !== undefined)       set(D185Idx.FileType, changes.fileType)
@@ -233,18 +236,15 @@ export function patchProfile(
       set(D185Idx.WhiteBalance, changes.whiteBalance)
     }
   }
-  if (changes.wbShiftR !== undefined)       set(D185Idx.WBShiftR, changes.wbShiftR)
-  if (changes.wbShiftB !== undefined)       set(D185Idx.WBShiftB, changes.wbShiftB)
+  if (changes.wbShiftR !== undefined)       set(D185Idx.WBShiftR, Math.max(-9, Math.min(9, Math.round(changes.wbShiftR))))
+  if (changes.wbShiftB !== undefined)       set(D185Idx.WBShiftB, Math.max(-9, Math.min(9, Math.round(changes.wbShiftB))))
   if (changes.wbColorTemp !== undefined)    set(D185Idx.WBColorTemp, nearestKelvinPreset(changes.wbColorTemp))
 
-  // Tone & mono params: UI integer × 10 → native ×10
-  // X-Processor 5 supports -4..+4 (0.5 steps) and ±18 mono; older processors cap at integer -2..+4 and ±9.
+  // Tone & mono params: UI value × 10 → native ×10
+  // Highlight/Shadow range is -2.0..+4.0 (0.5 steps on X-Processor 5, whole steps on older bodies);
+  // sending -4.0 (-40) in 0xD185 resets both tones to 0 on X-T5 4.32.
+  // Monochromatic WC/MG supports ±18 on X-Processor 5 and ±9 on older processors.
   const xp5 = isXProcessor5(baseProfile)
-  const minTone = xp5 ? -4 : -2
-  const encodeTone = (v: number) => {
-    const clamped = Math.max(minTone, Math.min(4, v))
-    return xp5 ? Math.round(clamped * 10) : Math.round(clamped) * 10
-  }
   const maxMono = xp5 ? 18 : 9
   const clampMono = (v: number) => Math.max(-maxMono, Math.min(maxMono, v))
 
@@ -252,8 +252,8 @@ export function patchProfile(
     set(D185Idx.HighlightTone, 0)
     set(D185Idx.ShadowTone, 0)
   } else {
-    if (changes.highlightTone !== undefined) set(D185Idx.HighlightTone, encodeTone(changes.highlightTone))
-    if (changes.shadowTone !== undefined)    set(D185Idx.ShadowTone, encodeTone(changes.shadowTone))
+    if (changes.highlightTone !== undefined) set(D185Idx.HighlightTone, encodeTone(changes.highlightTone, xp5))
+    if (changes.shadowTone !== undefined)    set(D185Idx.ShadowTone, encodeTone(changes.shadowTone, xp5))
   }
   // Color applies to color sims; Monochromatic WC/MG apply only to tunable B&W sims (excludes Sepia).
   // Zero stale slots when transitioning between Color, Monochrome/Acros, and Sepia.

@@ -26,7 +26,7 @@ describe('parse-text-preset & sanitization', () => {
     ].join('\n'))
     assert.equal(res.values.filmSimulation, FilmSim.ClassicChrome)
     assert.equal(res.values.dynamicRange, 3)
-    assert.equal(res.values.wbColorTemp, 6300) // snapped to nearest Fuji Kelvin preset
+    assert.equal(res.values.wbColorTemp, 6500) // arbitrary 2500K–10000K preserved
     assert.equal(res.values.wbShiftR, 2)
     assert.equal(res.values.wbShiftB, -4)
     assert.equal(res.values.exposure, 0.333)
@@ -38,7 +38,7 @@ describe('parse-text-preset & sanitization', () => {
   it('clamps out-of-range values and caps long preset names', () => {
     const safe = sanitizePresetValues({ highlightTone: 99, shadowTone: -99, wbShiftR: 50, clarity: -20 })
     assert.equal(safe.highlightTone, 4)
-    assert.equal(safe.shadowTone, -4)
+    assert.equal(safe.shadowTone, -2)
     assert.equal(safe.wbShiftR, 9)
     assert.equal(safe.clarity, -5)
     assert.equal(sanitizePresetName('A'.repeat(100)).length, 64)

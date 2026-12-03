@@ -100,7 +100,7 @@ describe('Fujifilm X RAW Studio .FP1/.FP2/.FP3 XML parser & serializer (fp-xml.t
     assert.equal(parsed.values.dynamicRange, 3)
     assert.equal(parsed.values.dRangePriority, DRangePriority.Weak)
     assert.equal(parsed.values.whiteBalance, WBMode.ColorTemp)
-    assert.equal(parsed.values.wbColorTemp, 6300) // snapped from 6500K
+    assert.equal(parsed.values.wbColorTemp, 6500) // arbitrary 2500K–10000K preserved
     assert.equal(parsed.values.highlightTone, -2) // NOT overwritten by RejectedValue
     assert.equal(parsed.values.color, 3)          // NOT overwritten by RejectedValue
     assert.equal(parsed.values.exposure, -1.333)
@@ -120,7 +120,7 @@ describe('Fujifilm X RAW Studio .FP1/.FP2/.FP3 XML parser & serializer (fp-xml.t
       wbColorTemp: 5600,
       wbShiftR: 3,
       wbShiftB: -4,
-      highlightTone: -3.5,
+      highlightTone: -1.5,
       shadowTone: 2.5,
       color: 2,
       sharpness: -1,

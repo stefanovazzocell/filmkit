@@ -10,7 +10,7 @@ import {
   FilmSim,
   GrainEffect,
   WBMode,
-  nearestKelvinPreset,
+  clampKelvin,
 } from './enums.ts'
 import {
   PRESET_DEFAULTS,
@@ -281,7 +281,7 @@ export function parseFpXml(xml: string, fallbackName = 'Imported FP'): FpXmlPres
   if (tags.WBColorTemp) {
     const k = parseInt(tags.WBColorTemp.replace(/K$/i, ''), 10)
     if (Number.isFinite(k) && k >= 2500) {
-      partial.wbColorTemp = nearestKelvinPreset(k)
+      partial.wbColorTemp = clampKelvin(k)
     }
   }
 

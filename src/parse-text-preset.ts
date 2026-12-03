@@ -8,10 +8,11 @@
  */
 
 import {
+  DRangePriority,
   FilmSim, FilmSimLabels,
   WBMode, WBModeLabels,
   GrainStrength, GrainSize,
-  nearestKelvinPreset,
+  clampKelvin,
   snapExposureBias,
 } from './profile/enums.ts'
 import type { PresetUIValues } from './profile/preset-translate.ts'
@@ -125,11 +126,11 @@ function parseWhiteBalanceValue(value: string): Partial<PresetUIValues> | null {
   const result: Partial<PresetUIValues> = {}
   let matched = false
 
-  // Check for Kelvin temperature (e.g., "3100K", "6500 K")
+  // Check for Kelvin temperature (e.g., "3100K", "3500K", "6500 K")
   const kMatch = value.match(/(\d{3,5})\s*K\b/i)
   if (kMatch) {
     result.whiteBalance = WBMode.ColorTemp
-    result.wbColorTemp = nearestKelvinPreset(Number(kMatch[1]))
+    result.wbColorTemp = clampKelvin(Number(kMatch[1]))
     matched = true
   }
 
@@ -192,9 +193,10 @@ function effectParser(field: keyof PresetUIValues): ValueParser {
 
 function parseDRangePriorityValue(value: string): Partial<PresetUIValues> | null {
   const v = value.toLowerCase().trim()
-  if (v === 'off' || v === 'auto') return { dRangePriority: 0 }
-  if (v === 'weak' || v === 'p1') return { dRangePriority: 1 }
-  if (v === 'strong' || v === 'p2') return { dRangePriority: 2 }
+  if (v === 'off') return { dRangePriority: DRangePriority.Off }
+  if (v === 'auto') return { dRangePriority: DRangePriority.Auto }
+  if (v === 'weak' || v === 'p1') return { dRangePriority: DRangePriority.Weak }
+  if (v === 'strong' || v === 'p2') return { dRangePriority: DRangePriority.Strong }
   return null
 }
 

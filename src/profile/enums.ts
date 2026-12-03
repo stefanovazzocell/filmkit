@@ -70,9 +70,19 @@ export const WBShootCond = {
   Off: 2, // Manual (use WhiteBalance mode)
 } as const
 
+/** Valid Kelvin color temperature range (2500K–10000K, verified on X-T5 4.32 0xD19C). */
+export const WB_KELVIN_MIN = 2500
+export const WB_KELVIN_MAX = 10000
+
+/** Clamp a Kelvin value into the valid 2500K–10000K range without forcing coarse presets. */
+export function clampKelvin(kelvin: number): number {
+  return Math.max(WB_KELVIN_MIN, Math.min(WB_KELVIN_MAX, Math.round(kelvin)))
+}
+
 /**
- * Exact Kelvin presets honored by Fujifilm cameras in ColorTemp WB mode.
- * Arbitrary Kelvin values (e.g. 6500K) cause the camera to fall back to 2500K.
+ * Exact Kelvin presets honored by older Fujifilm cameras in ColorTemp WB mode.
+ * Arbitrary Kelvin values (e.g. 6500K) can cause older bodies to fall back to 2500K in 0xD185;
+ * X-Processor 5 slots (0xD19C) accept arbitrary Kelvin in 2500K–10000K (e.g. 3500K, 5200K, 6500K).
  */
 export const WB_KELVIN_PRESETS: readonly number[] = [
   2500, 2550, 2650, 2700, 2800, 2850, 2950, 3000, 3100, 3200, 3300,
@@ -154,15 +164,19 @@ export const WBModeLabels: Record<number, string> = {
 // ==========================================================================
 
 export const DynRange = {
+  Auto:  0x0,
   DR100: 0x1,
   DR200: 0x2,
   DR400: 0x3,
+  DR800: 0x4,
 } as const
 
 export const DynRangeLabels: Record<number, string> = {
+  [DynRange.Auto]:  'Auto',
   [DynRange.DR100]: 'DR 100%',
   [DynRange.DR200]: 'DR 200%',
   [DynRange.DR400]: 'DR 400%',
+  [DynRange.DR800]: 'DR 800% (HDR)',
 }
 
 // ==========================================================================
@@ -228,16 +242,41 @@ export const ColorChromeFxBlueLabels: Record<number, string> = {
 }
 
 /**
- * D Range Priority (WideDRange) values in d185 (confirmed from libfuji fp.h / data.c).
- * Value 3 (Plus / HDR800+) is only valid for multi-frame HDR800+ RAFs.
+ * D Range Priority (WideDRange) values.
+ * - 0..2: Off / Weak / Strong (valid in both 0xD185 and C1–C7 slots)
+ * - 3 (Plus / HDR800+): only valid in 0xD185 for multi-frame HDR800+ RAFs (refused in slots)
+ * - 4 (Auto): C1–C7 slot-only mode encoded on wire as 0x8000 (not valid in 0xD185)
  */
-export const DRangePriority = { Off: 0, Weak: 1, Strong: 2, Plus: 3 } as const
+export const DRangePriority = { Off: 0, Weak: 1, Strong: 2, Plus: 3, Auto: 4 } as const
 
 export const DRangePriorityLabels: Record<number, string> = {
   [DRangePriority.Off]:    'Off',
   [DRangePriority.Weak]:   'Weak',
   [DRangePriority.Strong]: 'Strong',
   [DRangePriority.Plus]:   'Plus (HDR800+)',
+  [DRangePriority.Auto]:   'Auto',
+}
+
+/** Wire value for D-Range Priority Auto in slot property 0xD191. */
+export const SLOT_DRP_AUTO = 0x8000
+
+/** Wire value for Dynamic Range Auto in slot property 0xD190. */
+export const SLOT_DR_AUTO = 0xFFFF
+
+/** Encode UI DRangePriority (0..4) to slot 0xD191 wire uint16 (0, 1, 2, or 0x8000; clamps Plus=3 → Strong=2). */
+export function encodeSlotDRP(uiVal: number): number {
+  const t = Math.trunc(uiVal || 0)
+  if (t === DRangePriority.Auto || (t & 0xFFFF) === SLOT_DRP_AUTO) return SLOT_DRP_AUTO
+  if (t === DRangePriority.Plus) return DRangePriority.Strong
+  return Math.max(0, Math.min(2, t))
+}
+
+/** Decode slot 0xD191 wire value (int16/uint16) to UI DRangePriority (0, 1, 2, or 4=Auto). */
+export function decodeSlotDRP(raw: number): number {
+  const u16 = raw & 0xFFFF
+  if (u16 === SLOT_DRP_AUTO) return DRangePriority.Auto
+  if (u16 >= 0 && u16 <= 2) return u16
+  return DRangePriority.Off
 }
 
 // ==========================================================================
@@ -302,6 +341,17 @@ export const ColorSpaceLabels: Record<number, string> = {
   [ColorSpace.AdobeRGB]: 'AdobeRGB',
 }
 
+/** Lens Modulation Optimizer (0xD1A3 in slots, idx 20 in 0xD185): 1=On, 2=Off. */
+export const LensModOpt = {
+  On:  0x01,
+  Off: 0x02,
+} as const
+
+export const LensModOptLabels: Record<number, string> = {
+  [LensModOpt.On]:  'On',
+  [LensModOpt.Off]: 'Off',
+}
+
 export type ImageContainer = 'jpeg' | 'tiff' | 'heif'
 
 export const CONTAINER_INFO: Record<ImageContainer, { ext: string; mime: string; label: string }> = {
@@ -335,12 +385,21 @@ export const NR_ENCODE: Record<number, number> = {
 /** Decode Fuji proprietary HighIsoNR encoding → -4..+4 integer. */
 export const NR_DECODE: Record<number, number> = invertNumberMap(NR_ENCODE)
 
-/** UI DR enum → preset/d185 raw percentage */
-export const UI_DR_TO_PRESET: Record<number, number> = { 1: 100, 2: 200, 3: 400 }
-/** Preset/d185 raw percentage → UI DR enum */
-export const DR_MAP: Record<number, number> = invertNumberMap(UI_DR_TO_PRESET)
+/** UI DR enum → d185 raw percentage (fixed DR100/200/400 and HDR DR800) */
+export const UI_DR_TO_PRESET: Record<number, number> = { 1: 100, 2: 200, 3: 400, 4: 800 }
+/** Encode UI DR enum (0=Auto, 1=100, 2=200, 3=400, 4=800→clamped 400) → slot 0xD190 uint16. */
+export function encodeSlotDR(uiVal: number): number {
+  if (uiVal === DynRange.Auto) return SLOT_DR_AUTO
+  if (uiVal === DynRange.DR800) return 400
+  return UI_DR_TO_PRESET[uiVal] ?? 100
+}
+/** Preset/d185 raw percentage → UI DR enum (0xFFFF = Auto → 0) */
+export const DR_MAP: Record<number, number> = {
+  ...invertNumberMap(UI_DR_TO_PRESET),
+  [SLOT_DR_AUTO]: 0,
+}
 
-/** UI GrainEffect combined → preset/d185 flat enum */
+/** UI GrainEffect combined → preset/d185 flat enum (always 1..5 on write; never 0, 6, or 7) */
 export const UI_GRAIN_TO_PRESET: Record<number, number> = {
   [GrainEffect.Off]:         1,
   [GrainEffect.WeakSmall]:   2,
@@ -348,8 +407,28 @@ export const UI_GRAIN_TO_PRESET: Record<number, number> = {
   [GrainEffect.WeakLarge]:   4,
   [GrainEffect.StrongLarge]: 5,
 }
-/** Preset/d185 flat enum → UI GrainEffect combined */
-export const GRAIN_MAP: Record<number, number> = invertNumberMap(UI_GRAIN_TO_PRESET)
+/** Preset/d185 flat enum → UI GrainEffect combined (normalizes 1, 6=Off-Small, 7=Off-Large → Off) */
+export const GRAIN_MAP: Record<number, number> = {
+  ...invertNumberMap(UI_GRAIN_TO_PRESET),
+  6: GrainEffect.Off,
+  7: GrainEffect.Off,
+}
+
+/** Whether a raw 0xD195 slot grain value represents Grain Off (1=Off, 6=Off-Small, 7=Off-Large). */
+export function isSlotGrainOff(raw: number): boolean {
+  const u16 = raw & 0xFFFF
+  return u16 === 1 || u16 === 6 || u16 === 7
+}
+
+/**
+ * Encode a Highlight/Shadow tone UI value (-2.0..+4.0) to the camera's ×10 wire integer.
+ * X-Processor 5 bodies support 0.5 steps (-20..+40 in increments of 5);
+ * older bodies snap to whole steps (-20..+40 in increments of 10).
+ */
+export function encodeTone(value: number, halfStep: boolean): number {
+  const clamped = Math.max(-2, Math.min(4, value))
+  return halfStep ? Math.round(clamped * 2) * 5 : Math.round(clamped) * 10
+}
 
 /** Detect the actual image container returned by the camera via magic bytes. */
 export function detectImageContainer(data: Uint8Array): ImageContainer | null {

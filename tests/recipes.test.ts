@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { RECIPE_CATALOG } from '../src/recipes/catalog.ts'
 import {
   FilmSimLabels,
+  MONOCHROME_TONE_SIMS,
   NO_COLOR_SIMS,
   WBMode,
   WBModeLabels,
@@ -65,9 +66,10 @@ describe('curated recipe catalog', () => {
         assert.equal(props.some(p => p.id === 0xD19C), false, `unexpected D19C for ${recipe.id}`)
       }
 
-      if (isMono) {
-        assert.equal(props.some(p => p.id === 0xD193), recipe.values.monoWC !== 0)
-        assert.equal(props.some(p => p.id === 0xD194), recipe.values.monoMG !== 0)
+      const isMonoTone = MONOCHROME_TONE_SIMS.has(recipe.values.filmSimulation)
+      if (isMonoTone) {
+        assert.equal(props.some(p => p.id === 0xD193), true)
+        assert.equal(props.some(p => p.id === 0xD194), true)
       } else {
         assert.equal(props.some(p => p.id === 0xD193), false)
         assert.equal(props.some(p => p.id === 0xD194), false)
