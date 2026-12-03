@@ -36,6 +36,7 @@ src/
 │   ├── image-analysis.ts    Live RGB/Luma Histogram & Highlight/Shadow Clipping Zebra canvas
 │   ├── preset-diff.ts       Pre-Write Camera Preset Diff dialog builder
 │   ├── pwa.ts               Service Worker registration & non-intrusive update banner
+│   ├── qualify-modal.ts     USB Write Qualification modal & evidence export
 │   ├── recipe-card-modal.ts Shareable Card modal, local fonts, and full-res JPEG export
 │   ├── recipe-library-modal.ts Curated + Custom Recipe Library modal & CRUD
 │   └── shift-pad.ts         Interactive 2D White Balance Shift & Mono WC/MG canvas pad
@@ -52,14 +53,16 @@ src/
 │   ├── session.ts           FujiCamera implementation: connect, convert, writePreset, 0xD36B battery, queue
 │   ├── transport.ts         WebUSB bulk transfer I/O with timeouts & 768 MB response ceiling
 │   ├── container.ts         Zero-copy PTP container pack/unpack
-│   └── constants.ts         PTP opcodes, Fuji property IDs
+│   ├── constants.ts         PTP opcodes, Fuji property IDs
+│   ├── native-backup.ts     FUJIFILMX-BACKUP (.dat) header validation & ObjectInfo builder
+│   └── usb-qualify.ts       USB write qualification runner & conformance evidence builder
 └── util/
     ├── binary.ts            Bounds-checked PTPReader, pack/unpack helpers, UTF-16LE PTP strings
     ├── exif.ts              Zero-dependency JPEG EXIF reader (Model, Lens, Focal, f/, Shutter, ISO)
     ├── preview-cache.ts     In-memory LRU ObjectURL preview cache with eviction revocation
     └── raf-thumb.ts         Zero-dependency RAF header (0x54/0x58) embedded JPEG thumbnail extractor
 tests/
-└── *.test.ts                12 zero-dep unit test suites (`npm test` via Node 22 `--experimental-strip-types`)
+└── *.test.ts                13 zero-dep unit test suites (`npm test` via Node 22 `--experimental-strip-types`)
 ```
 
 ## PTP Protocol
@@ -92,7 +95,7 @@ Container (12-byte header + payload):
 Camera presets (C1–C7) use standard PTP property operations:
 - `D18C`: slot selector (write 1–7 to switch active slot)
 - `D18D`: preset name (PTP string)
-- `D18E`–`D1A5`: 24 preset properties (film sim, tones, WB, effects, etc.)
+- `D18E`–`D1A4`: 23 slot properties (film sim, tones, WB, effects, etc.; excludes `D1A5` LiveImageSize)
 
 ## D185 Profile Format
 
@@ -111,7 +114,7 @@ The `0xD185` binary profile has a fixed `0x201` (513-byte) header containing `n_
 ```
 
 - **Capture-DR Guard**: `getCapturedMaxDR()` reads the RAF's captured `DynamicRange`/`WideDRange` and clamps requested DR/DR-P so selecting DR400 or DR-P Strong on a DR100/200 RAW never causes ISP color corruption.
-- **X-Processor 5 Detection**: `(parseInt(iopCode, 16) & 0x00ffff00) === 0x00179500` unlocks `-4..+4` tones and `±18` Monochromatic WC/MG; older bodies clamp to `-2..+4` and `±9`.
+- **X-Processor 5 Detection**: `(parseInt(iopCode, 16) & 0x00ffff00) === 0x00179500` unlocks `0.5`-step `-2.0..+4.0` Highlight/Shadow tones and `±18` Monochromatic WC/MG; older bodies use whole-step `-2..+4` tones and clamp Monochromatic WC/MG to `±9`.
 
 ## Build, Test & PWA
 
@@ -124,4 +127,4 @@ The `0xD185` binary profile has a fixed `0x201` (513-byte) header containing `n_
 - **Chromium-only.** WebUSB is not supported in Firefox or Safari.
 - **HTTPS required.** WebUSB needs a secure context (`localhost` works for local dev).
 - **User gesture required.** `navigator.usb.requestDevice()` must be called from a user click.
-- **Large transfers.** RAF files are 25–85 MB and 16-bit TIFF outputs can reach ~240 MB over USB bulk in 512 KB chunks.
+- **Large transfers.** RAF files can be up to 95 MB (e.g., 40 MP HDR RAFs) and 16-bit TIFF outputs can reach ~240 MB over USB bulk in 512 KB chunks.

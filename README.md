@@ -38,7 +38,7 @@ _Photos by [me](https://stefanovazzoler.com). Recipes used by [Reggie Ballestero
 
 Just like [Fujifilm X RAW STUDIO](https://www.fujifilm-x.com/global/products/software/x-raw-studio/), FilmKit Studio uses WebUSB to connect directly to your camera so your camera's own image processor handles the conversion. It is a static client-side PWA with zero runtime dependencies.
 
-- **X-Processor 5 & Full Camera Support**: Full `-4..+4` Highlight/Shadow tones, interactive 2D White Balance Shift and Monochromatic WC/MG pads (`±18` on XP5, `±9` on older bodies), exact 1/3-stop EV codes, Kelvin preset snapping, Lens Modulation Optimizer (LMO), capture-DR guards, and live camera battery indicator.
+- **X-Processor 5 & Full Camera Support**: Half-step `-2.0..+4.0` Highlight/Shadow tones (whole steps on older bodies), interactive 2D White Balance Shift and Monochromatic WC/MG pads (`±18` on XP5, `±9` on older bodies), exact 1/3-stop EV codes, Kelvin preset snapping, Lens Modulation Optimizer (LMO), capture-DR guards, and live camera battery indicator.
 - **Preview vs. Full Render Output**: Fast Thumbnail / Preview JPEG / Full JPEG live previews separated from on-demand full-resolution **JPEG, 8-bit/16-bit TIFF, and HEIF** renders with selectable Image Size, Quality, and Color Space (sRGB / AdobeRGB).
 - **Darkroom Inspection & Compare Tools**: Hold-to-Compare Original (`\` key), **Split-Screen Wipe Compare** with click/tap positioning and **Recipe A/B Pin**, **Highlight & Shadow Clipping Zebra** overlay (`J` key, configurable colors), cursor-centered Zoom & Pan, collapsible live RGB/Luma Histogram, and JPEG EXIF strip.
 - **Instant Iteration & Keyboard Shortcuts**: In-memory 25-entry LRU preview cache, `Ctrl/Cmd+Z` Undo/Redo, Copy/Paste settings (`Ctrl/Cmd+Shift+C/V`), changed-from-As-Shot dots with per-setting reset, drag-and-drop anywhere on the window, and full keyboard shortcuts (`?` to view).
@@ -56,11 +56,13 @@ Just like [Fujifilm X RAW STUDIO](https://www.fujifilm-x.com/global/products/sof
 
 FilmKit Studio communicates **PTP (Picture Transfer Protocol)** over USB, the same protocol that X RAW STUDIO uses. The camera does all the heavy lifting: it receives the RAF file and conversion parameters, processes them on its own ISP, and returns the converted JPEG, TIFF, or HEIF.
 
-For preset management, FilmKit Studio reads and writes individual preset properties (`D18E`–`D1A5`) using standard PTP `GetDevicePropValue` / `SetDevicePropValue` operations.
+For preset management, FilmKit Studio reads and writes individual slot properties (`D18E`–`D1A4`, 23 properties excluding live `D1A5`) using standard PTP `GetDevicePropValue` / `SetDevicePropValue` operations.
 
 See [QUICK_REFERENCE.md](QUICK_REFERENCE.md) for full protocol and architecture documentation.
 
 ## Reverse Engineering
+
+See [docs/FILMKIT_PROTOCOL.md](docs/FILMKIT_PROTOCOL.md) for the Fujifilm USB PTP protocol reference. It covers USB transport, C1 to C7 custom slot encodings, `0xD185` RAW conversion, native `FUJIFILMX-BACKUP` backup and restore, write qualification, and hardware-tested findings on X-T5 (fw 4.32) and X100VI (fw 1.10).
 
 FilmKit Studio's protocol implementation was built with the following reference materials:
 
